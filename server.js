@@ -12,26 +12,42 @@ const botPort = Number(process.env.INTERNAL_BOT_PORT || 4002);
 const webRoot = path.join(rootDir, 'apps', 'web', 'dist');
 const proxy = httpProxy.createProxyServer({ changeOrigin: true });
 const children = [];
+let shuttingDown = false;
 
-function startChild(command, args, env) {
+function startChild(name, command, args, env) {
   const child = spawn(command, args, { cwd: rootDir, env: { ...process.env, ...env }, stdio: 'inherit' });
-  children.push(child);
-  child.on('exit', (code, signal) => console.error(`[heroku] child exited: ${command} code=${code} signal=${signal}`));
+  children.push({ name, child });
+  child.on('exit', (code, signal) => {
+    console.error(`[heroku] ${name} child exited: ${command} code=${code} signal=${signal}`);
+    if (!shuttingDown) {
+      setTimeout(() => startChild(name, command, args, env), 2000).unref();
+    }
+  });
   return child;
 }
 
-startChild(process.execPath, [path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'apps/api/src/index.ts'], {
+startChild('api', process.execPath, [path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'apps/api/src/index.ts'], {
   PORT: String(apiPort),
   APP_URL: process.env.APP_URL || `http://localhost:${publicPort}`,
 });
-startChild(process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'index.js')], {
+startChild('bot', process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'index.js')], {
   PORT: String(botPort),
   API_BASE: `http://127.0.0.1:${apiPort}`,
   BOT_API_BASE: `http://127.0.0.1:${botPort}`,
 });
 
 const app = express();
-app.get('/health', (_req, res) => res.json({ ok: true, service: 'leonxlab-app' }));
+app.get('/health', async (_req, res) => {
+  const apiReady = await new Promise((resolve) => {
+    const request = http.get(`http://127.0.0.1:${apiPort}/health`, (response) => {
+      response.resume();
+      resolve(response.statusCode === 200);
+    });
+    request.on('error', () => resolve(false));
+    request.setTimeout(1000, () => { request.destroy(); resolve(false); });
+  });
+  return res.status(apiReady ? 200 : 503).json({ ok: apiReady, service: 'leonxlab-app', apiReady });
+});
 app.use((req, res, next) => {
   if (req.url.startsWith('/api/') || req.url.startsWith('/uploads/') || req.url.startsWith('/bot/')) {
     const targetPort = req.url.startsWith('/bot/') ? botPort : apiPort;
@@ -53,7 +69,8 @@ const server = app.listen(publicPort, '0.0.0.0', () => {
 function shutdown(signal) {
   console.log(`[heroku] ${signal}, shutting down services`);
   server.close();
-  for (const child of children) child.kill('SIGTERM');
+  shuttingDown = true;
+  for (const entry of children) entry.child.kill('SIGTERM');
   setTimeout(() => process.exit(0), 5000).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
