@@ -8,6 +8,15 @@ function formatIdr(value: number) {
   }).format(value);
 }
 
+async function readApiResponse(response: Response) {
+  const raw = await response.text();
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return { ok: false, message: `Server mengembalikan respons tidak valid (${response.status}).` };
+  }
+}
+
 interface LicenseRow {
   id: string;
   licenseId: string;
@@ -48,7 +57,7 @@ export function AdminDashboardPage() {
         return;
       }
       if (!res.ok) throw new Error('Failed to load overview');
-      const data = await res.json();
+      const data = await readApiResponse(res);
       setOverview(data);
       setAuthStatus('ok');
     } catch (error) {
@@ -61,7 +70,7 @@ export function AdminDashboardPage() {
     try {
       const res = await fetch('/api/licenses');
       if (!res.ok) return;
-      const data = await res.json();
+      const data = await readApiResponse(res);
       setLicenses(data);
     } catch (e) {
       console.error('Failed to fetch licenses', e);
@@ -102,7 +111,7 @@ export function AdminDashboardPage() {
     try {
       const res = await fetch('/api/products');
       if (!res.ok) return;
-      const data = await res.json();
+      const data = await readApiResponse(res);
       const visible = data.filter((product: any) => product.slug === 'donasix3' && product.status !== 'archived');
       setProducts(visible);
       setProductScreenshots(Object.fromEntries(visible.map((product: any) => [product.id, Array.isArray(product.screenshots) ? product.screenshots.join('\n') : product.screenshots || ''])));
@@ -137,7 +146,7 @@ export function AdminDashboardPage() {
         credentials: 'include',
         body: JSON.stringify({ phone: authForm.phone }),
       });
-      const data = await res.json();
+      const data = await readApiResponse(res);
       if (!res.ok || !data.ok) {
         throw new Error(data.message || 'Gagal mengirim OTP');
       }

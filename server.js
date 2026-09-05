@@ -28,6 +28,7 @@ function startChild(name, command, args, env) {
 
 startChild('api', process.execPath, [path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'apps/api/src/index.ts'], {
   PORT: String(apiPort),
+  BOT_API_BASE_URL: `http://127.0.0.1:${botPort}`,
   APP_URL: process.env.APP_URL || (process.env.NODE_ENV === 'production' ? 'https://leonxlab.app' : `http://localhost:${publicPort}`),
 });
 startChild('bot', process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'baileys.js')], {
