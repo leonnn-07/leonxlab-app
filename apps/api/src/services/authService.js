@@ -1,0 +1,189 @@
+import { randomUUID } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import { z } from 'zod';
+import { getDatabase } from '@database/connection';
+import { config } from '../config.js';
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OWNER_PHONE = '+6285921352007';
+const otpStore = new Map();
+const normalizePhone = (value) => {
+    const digits = String(value || '').replace(/\D/g, '');
+    if (!digits)
+        return '';
+    if (digits.startsWith('62'))
+        return `+${digits}`;
+    if (digits.startsWith('0'))
+        return `+62${digits.slice(1)}`;
+    return `+62${digits}`;
+};
+const isValidOtpTarget = (phone) => {
+    const digits = normalizePhone(phone).replace(/\D/g, '');
+    return /^628\d{8,12}$/.test(digits);
+};
+async function sendOtpViaWhatsApp(phone, otp) {
+    const baseUrl = process.env.BOT_API_BASE_URL || process.env.BOT_BASE_URL || 'http://127.0.0.1:4002';
+    try {
+        const jid = `${phone.replace(/\D/g, '')}@c.us`;
+        const response = await fetch(`${baseUrl}/bot/send`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                jid,
+                text: `Kode OTP LeonXLab Anda: ${otp}. Kode berlaku selama 5 menit.`,
+            }),
+        });
+        const rawText = typeof response.text === 'function' ? await response.text().catch(() => '') : '';
+        let payload = {};
+        if (rawText) {
+            try {
+                payload = JSON.parse(rawText);
+            }
+            catch {
+                payload = {
+                    ok: false,
+                    message: `Bot WhatsApp mengembalikan respons yang tidak valid: ${rawText.slice(0, 200)}`,
+                };
+            }
+        }
+        else if (typeof response.json === 'function') {
+            try {
+                payload = await response.json();
+            }
+            catch {
+                payload = {};
+            }
+        }
+        if (!response.ok || !payload.ok) {
+            return {
+                ok: false,
+                status: response.status || 503,
+                message: payload.message || 'Gagal mengirim OTP via WhatsApp Web.',
+            };
+        }
+        return { ok: true, status: 200 };
+    }
+    catch (error) {
+        return {
+            ok: false,
+            status: 503,
+            message: error instanceof Error ? error.message : 'Gagal menghubungi bot WhatsApp Web.',
+        };
+    }
+}
+const RequestOtpSchema = z.object({
+    phone: z.string().min(8),
+});
+const RegisterSchema = z.object({
+    name: z.string().min(2),
+    phone: z.string().min(8),
+    otp: z.string().length(6),
+});
+const LoginSchema = z.object({
+    phone: z.string().min(8),
+    otp: z.string().length(6),
+});
+function ensureUserPhoneColumn() {
+    const db = getDatabase();
+    const cols = db.pragma('table_info(users)');
+    if (!cols.some((column) => column.name === 'phone')) {
+        db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
+    }
+    try {
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
+    }
+    catch {
+        // SQLite allows duplicate null values in a unique index, which is acceptable for the OTP flow.
+    }
+}
+function issueOtp(phone) {
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    otpStore.set(phone, { otp, expiresAt: Date.now() + OTP_TTL_MS });
+    return otp;
+}
+const isDevOtpVisible = () => {
+    return process.env.NODE_ENV !== 'production' || process.env.SHOW_DEV_OTP === 'true';
+};
+export const authService = {
+    async requestOtp(input) {
+        const parsed = RequestOtpSchema.safeParse(input);
+        if (!parsed.success) {
+            return { ok: false, message: 'Nomor telepon tidak valid' };
+        }
+        const phone = normalizePhone(parsed.data.phone);
+        if (!phone || !isValidOtpTarget(phone)) {
+            return { ok: false, message: 'Nomor telepon tidak valid untuk OTP WhatsApp.' };
+        }
+        const otp = issueOtp(phone);
+        const delivery = await sendOtpViaWhatsApp(phone, otp);
+        if (!delivery.ok) {
+            otpStore.delete(phone);
+            return { ok: false, message: delivery.message || 'Gagal mengirim OTP via WhatsApp Web.' };
+        }
+        return {
+            ok: true,
+            message: 'OTP telah dikirim ke nomor telepon Anda.',
+            otp: isDevOtpVisible() ? otp : undefined,
+            phone,
+        };
+    },
+    async register(input) {
+        const parsed = RegisterSchema.safeParse(input);
+        if (!parsed.success) {
+            return { ok: false, message: 'Data registrasi tidak valid' };
+        }
+        ensureUserPhoneColumn();
+        const phone = normalizePhone(parsed.data.phone);
+        const otpEntry = otpStore.get(phone);
+        const validOtp = otpEntry && otpEntry.otp === parsed.data.otp && Date.now() < otpEntry.expiresAt;
+        if (!validOtp) {
+            return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
+        }
+        const db = getDatabase();
+        const email = `${phone.replace(/\D/g, '')}@leonxlab.app`;
+        const existing = db.prepare('SELECT * FROM users WHERE phone = ? OR email = ?').get(phone, email);
+        if (existing) {
+            otpStore.delete(phone);
+            return { ok: false, message: 'Akun sudah terdaftar. Silakan login dengan OTP.' };
+        }
+        const role = phone === OWNER_PHONE ? 'owner' : 'user';
+        const userId = randomUUID();
+        const passwordHash = await bcrypt.hash(parsed.data.otp, 10);
+        db.prepare(`
+      INSERT INTO users (id, email, phone, passwordHash, role, name, createdAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(userId, email, phone, passwordHash, role, parsed.data.name, new Date().toISOString());
+        const token = jwt.sign({ sub: userId, role, phone }, config.jwtSecret, { expiresIn: '30d' });
+        return {
+            ok: true,
+            token,
+            user: { id: userId, phone, name: parsed.data.name, role, email },
+            message: 'Akun berhasil dibuat',
+        };
+    },
+    async login(input) {
+        const parsed = LoginSchema.safeParse(input);
+        if (!parsed.success) {
+            return { ok: false, message: 'Phone + OTP login required' };
+        }
+        ensureUserPhoneColumn();
+        const phone = normalizePhone(parsed.data.phone);
+        const otpEntry = otpStore.get(phone);
+        const validOtp = otpEntry && otpEntry.otp === parsed.data.otp && Date.now() < otpEntry.expiresAt;
+        if (!validOtp) {
+            return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
+        }
+        const db = getDatabase();
+        const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone);
+        if (!user)
+            return { ok: false, message: 'Akun belum terdaftar' };
+        otpStore.delete(phone);
+        const token = jwt.sign({ sub: user.id, role: user.role || 'user', phone: user.phone }, config.jwtSecret, { expiresIn: '30d' });
+        return {
+            ok: true,
+            token,
+            user: { id: user.id, phone: user.phone, email: user.email, name: user.name, role: user.role || 'user' },
+            message: 'Login berhasil',
+        };
+    },
+};

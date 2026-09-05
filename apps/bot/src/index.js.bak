@@ -1,0 +1,808 @@
+// LeonXLab WhatsApp Bot - ES Module (whatsapp-web.js)
+import express from 'express';
+import cors from 'cors';
+import qrcode from 'qrcode-terminal';
+import pkg from 'whatsapp-web.js';
+import Database from 'better-sqlite3';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, existsSync, writeFileSync, mkdirSync } from 'node:fs';
+import dotenv from 'dotenv';
+import { convertQRIS, parseQRIS, validateQRIS, orderSuffix, formatRupiah } from './qris/index.js';
+import { generateQRBase64 } from './qris/generate-image.js';
+
+const { Client, LocalAuth, RemoteAuth, MessageMedia, LocalWebCache } = pkg;
+dotenv.config();
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+
+// ── Helpers (must be before Config) ──────────────────────────────────────────
+function normalizeJid(num) {
+  const d = String(num).replace(/\D/g, '');
+  if (d.startsWith('62')) return d;
+  if (d.startsWith('0')) return `62${d.slice(1)}`;
+  return `62${d}`;
+}
+
+// ── Config ────────────────────────────────────────────────────────────────────
+const PORT        = Number(process.env.PORT || 4001);
+const API_BASE    = process.env.API_BASE || 'http://127.0.0.1:3001';
+const OWNER_NUMBER = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
+// Build OWNER_JID: prefer explicit env var, fallback to normalizeJid(OWNER_NUMBER)
+const OWNER_JID   = process.env.OWNER_JID
+  ? process.env.OWNER_JID.trim()
+  : (OWNER_NUMBER ? `${normalizeJid(OWNER_NUMBER)}@s.whatsapp.net` : '');
+const QRIS_PATH   = process.env.QRIS_IMAGE_PATH || join(__dirname, '../qris.jpg');
+const QRIS_BASE64 = existsSync(QRIS_PATH) ? readFileSync(QRIS_PATH).toString('base64') : null;
+const QRIS_MIME        = 'image/jpeg';
+const STATIC_QRIS_STRING = process.env.QRIS_STRING || '';  // string QRIS statis dari .env
+
+// normalizeJid defined above
+
+// ── Database (pending orders map) ─────────────────────────────────────────────
+// Di Heroku filesystem ephemeral — pakai /tmp agar writable
+const DB_PATH = process.env.DATABASE_URL ? '/tmp/bot.db' : join(__dirname, '../bot.db');
+const db = new Database(DB_PATH);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sender TEXT,
+    body TEXT,
+    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS pending_orders (
+    sender TEXT PRIMARY KEY,
+    step   TEXT,
+    productId TEXT,
+    productName TEXT,
+    price INTEGER,
+    currency TEXT,
+    title TEXT,
+    organizer TEXT,
+    date TEXT,
+    orderId TEXT,
+    dx3Code TEXT,
+    updatedAt TEXT
+  );
+`);
+
+const getPending  = db.prepare('SELECT * FROM pending_orders WHERE sender = ?');
+const setPending  = db.prepare(`
+  INSERT INTO pending_orders (sender,step,productId,productName,price,currency,title,organizer,date,orderId,dx3Code,updatedAt)
+  VALUES (@sender,@step,@productId,@productName,@price,@currency,@title,@organizer,@date,@orderId,@dx3Code,@updatedAt)
+  ON CONFLICT(sender) DO UPDATE SET
+    step=excluded.step, productId=excluded.productId, productName=excluded.productName,
+    price=excluded.price, currency=excluded.currency, title=excluded.title,
+    organizer=excluded.organizer, date=excluded.date, orderId=excluded.orderId,
+    dx3Code=excluded.dx3Code, updatedAt=excluded.updatedAt
+`);
+const delPending  = db.prepare('DELETE FROM pending_orders WHERE sender = ?');
+
+// ── WhatsApp Client ───────────────────────────────────────────────────────────
+let latestQR = '';
+let botReady = false;
+
+// ── Session persistence untuk Heroku ─────────────────────────────────────────
+// Heroku filesystem ephemeral — session WA disimpan ke Config Var WA_SESSION
+// Pertama kali: scan QR → session tersimpan otomatis via /bot/save-session
+// Selanjutnya: session di-restore dari env var WA_SESSION
+const SESSION_DIR = '/tmp/.wwebjs_auth';
+const IS_HEROKU = Boolean(process.env.DYNO); // env var khusus Heroku
+
+function restoreSessionFromEnv() {
+  const raw = process.env.WA_SESSION;
+  if (!raw) return;
+  try {
+    const session = JSON.parse(raw);
+    mkdirSync(`${SESSION_DIR}/session`, { recursive: true });
+    for (const [filename, content] of Object.entries(session)) {
+      writeFileSync(`${SESSION_DIR}/session/${filename}`, content, 'utf8');
+    }
+    console.log('[Session] Restored from WA_SESSION env var');
+  } catch (e) {
+    console.warn('[Session] Failed to restore session:', e.message);
+  }
+}
+
+if (IS_HEROKU) restoreSessionFromEnv();
+
+const client = new Client({
+  authStrategy: new LocalAuth({
+    dataPath: IS_HEROKU ? SESSION_DIR : join(__dirname, '../.wwebjs_auth'),
+  }),
+  webVersion: '2.3000.1017054665',
+  webVersionCache: {
+    type: 'local',
+  },
+  puppeteer: {
+    headless: true,
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-gpu',
+      '--disable-dev-shm-usage',
+      '--no-zygote',
+      '--single-process',
+    ],
+  },
+});
+
+client.on('qr', (qr) => {
+  latestQR = qr;
+  console.log('\n📱 Scan QR Code ini di WhatsApp:\n');
+  qrcode.generate(qr, { small: true });
+});
+
+client.on('ready', async () => {
+  botReady = true;
+  latestQR = '';
+  console.log('✅ WhatsApp Bot terhubung dan siap!');
+  // Aktifkan auto-download foto agar mediaStage = RESOLVED saat pesan masuk
+  await client.setAutoDownloadPhotos(true);
+  await client.setAutoDownloadDocuments(false);
+  await client.setAutoDownloadAudio(false);
+  await client.setAutoDownloadVideos(false);
+  console.log('[Media] Auto-download foto: ON');
+});
+
+client.on('disconnected', () => {
+  botReady = false;
+  console.log('⚠️  Bot terputus, mencoba ulang...');
+  setTimeout(() => client.initialize(), 3000);
+});
+
+// ── API helpers ───────────────────────────────────────────────────────────────
+async function apiGet(path) {
+  const r = await fetch(`${API_BASE}${path}`);
+  return r.ok ? r.json() : null;
+}
+async function apiPost(path, body) {
+  const url = `${API_BASE}${path}`;
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = await r.json();
+  if (!r.ok) console.error(`[API] POST ${path} → HTTP ${r.status}:`, JSON.stringify(json));
+  else console.log(`[API] POST ${path} → OK:`, JSON.stringify(json));
+  return json;
+}
+
+// ── Send QRIS to user (dynamic: inject nominal + unique suffix) ───────────────
+async function sendQRIS(jid, caption, amount = 0, orderId = '') {
+  try {
+    // Prioritas: QRIS_STRING (dynamic) > QRIS_BASE64 (static image fallback)
+    if (STATIC_QRIS_STRING && amount > 0) {
+      const suffix   = orderSuffix(orderId);
+      const { qrisString, finalAmount, displayAmount } = convertQRIS(STATIC_QRIS_STRING, amount, suffix);
+      const base64   = await generateQRBase64(qrisString);
+      const media    = new MessageMedia('image/png', base64, 'QRIS-Dinamis.png');
+      const fullCaption = caption +
+        `\n\n💳 *Nominal: ${displayAmount}*`;
+      await client.sendMessage(jid, media, { caption: fullCaption });
+      return { finalAmount, suffix };
+    } else if (QRIS_BASE64) {
+      // fallback: gambar statis
+      const media = new MessageMedia(QRIS_MIME, QRIS_BASE64, 'QRIS.jpg');
+      await client.sendMessage(jid, media, { caption });
+      return {};
+    } else {
+      await client.sendMessage(jid, caption + '\n\n_(QRIS belum dikonfigurasi — hubungi owner)_');
+      return {};
+    }
+  } catch (err) {
+    console.error('sendQRIS error:', err);
+    await client.sendMessage(jid, caption + '\n\n_(Gagal generate QRIS dinamis)_');
+    return {};
+  }
+}
+
+// rupiah helper (alias)
+const rupiah = formatRupiah;
+
+// ── Product list ──────────────────────────────────────────────────────────────
+// plan: 'monthly' = 500rb/bulan, 'yearly' = 1jt/tahun
+const PRODUCTS = {
+  // id = key yang dipakai di bot, productId = slug yang dikenal DB API
+  'donasix3-monthly': { name: 'DonasiX3', productId: 'donasix3', price: 500000, currency: 'IDR', plan: 'monthly', planLabel: '1 Bulan' },
+  'donasix3-yearly':  { name: 'DonasiX3', productId: 'donasix3', price: 1000000, currency: 'IDR', plan: 'yearly',  planLabel: '1 Tahun' },
+  'leonxlab-suite':   { name: 'LeonXLab Suite', productId: 'leonxlab-suite', price: 490000, currency: 'IDR', plan: null, planLabel: 'Lifetime' },
+};
+
+async function getProducts() {
+  // Always use local PRODUCTS (includes plan info)
+  return Object.entries(PRODUCTS).map(([id, p]) => ({ id, ...p }));
+}
+
+// ── MAIN MESSAGE HANDLER ──────────────────────────────────────────────────────
+client.on('message', async (msg) => {
+  try {
+    const from   = msg.from;
+    const isGroup = from.endsWith('@g.us');
+    if (isGroup) return; // ignore group chats
+
+    const senderNum = from.replace('@s.whatsapp.net', '');
+    const text      = (msg.body || '').trim();
+    const lower     = text.toLowerCase();
+    const isOwner   = OWNER_JID && from === OWNER_JID;
+
+    // log
+    db.prepare('INSERT INTO messages (sender,body) VALUES (?,?)').run(from, text.slice(0, 500));
+
+    // ── OWNER COMMANDS ────────────────────────────────────────────────────────
+    if (isOwner) {
+
+      // .approve [orderId]
+      if (text.startsWith('.approve')) {
+        const parts   = text.split(/\s+/);
+        const orderId = parts[1];
+        if (!orderId) { await msg.reply('Format: `.approve [orderId]`'); return; }
+        await handleApprove(from, orderId);
+        return;
+      }
+
+      // .orders — daftar order terbaru
+      if (text.startsWith('.orders')) {
+        const rows = await apiGet('/api/orders');
+        if (!rows || !rows.length) { await msg.reply('Tidak ada order.'); return; }
+        const lines = rows.slice(0, 15).map((o) =>
+          `• \`${o.id.slice(0,8)}…\` | ${o.status} | ${rupiah(o.total)} | ${o.productName || '-'}`
+        );
+        await msg.reply('📋 *Daftar Order Terbaru:*\n\n' + lines.join('\n'));
+        return;
+      }
+
+      // .kirim [nomor] [pesan] — owner kirim pesan ke pembeli via bot
+      // Contoh: .kirim 6281234567890 Halo, bukti Anda sudah kami verifikasi
+      if (text.startsWith('.kirim')) {
+        const parts  = text.split(/\s+/);
+        const target = parts[1];
+        const pesan  = parts.slice(2).join(' ');
+        if (!target || !pesan) {
+          await msg.reply('Format: `.kirim [nomor] [pesan]`\nContoh: `.kirim 6281234567890 Halo kak, bukti sudah kami terima!`');
+          return;
+        }
+        const targetJid = `${normalizeJid(target)}@s.whatsapp.net`;
+        try {
+          await client.sendMessage(targetJid, `📩 *Pesan dari Tim LeonXLab:*\n\n${pesan}`);
+          await msg.reply(`✅ Pesan berhasil dikirim ke ${target}`);
+        } catch (e) {
+          await msg.reply(`❌ Gagal kirim ke ${target}: ${e.message}`);
+        }
+        return;
+      }
+
+      // .info [orderId] — detail order
+      if (text.startsWith('.info')) {
+        const orderId = text.split(/\s+/)[1];
+        if (!orderId) { await msg.reply('Format: `.info [orderId]`'); return; }
+        const pending = db.prepare('SELECT * FROM pending_orders WHERE orderId = ?').get(orderId);
+        if (pending) {
+          await msg.reply(
+            `📋 *Info Order:*\n\n` +
+            `🧾 Order ID: \`${orderId}\`\n` +
+            `👤 Pembeli: ${pending.sender}\n` +
+            `🛒 Produk: ${pending.productName}\n` +
+            `🎪 Event: ${pending.title || '-'}\n` +
+            `🏢 Penyelenggara: ${pending.organizer || '-'}\n` +
+            `💰 Total: ${rupiah(pending.price)}\n` +
+            `📌 Status: ${pending.step}`
+          );
+        } else {
+          await msg.reply(`Order \`${orderId}\` tidak ditemukan di pending orders.`);
+        }
+        return;
+      }
+
+      // .help — daftar command owner
+      if (text.startsWith('.help')) {
+        await msg.reply(
+          `🛠 *Owner Commands:*\n\n` +
+          `*.approve [orderId]* — Approve order & kirim license ke pembeli\n` +
+          `*.orders* — Daftar 15 order terbaru\n` +
+          `*.info [orderId]* — Detail order\n` +
+          `*.kirim [nomor] [pesan]* — Kirim pesan ke pembeli via bot\n`
+        );
+        return;
+      }
+
+      // Kalau owner kirim pesan biasa (bukan command), abaikan saja — jangan masuk flow buyer
+      return;
+    }
+
+    // ── IMAGE HANDLER (hanya untuk non-owner / buyer) ─────────────────────────
+    if (msg.hasMedia && msg.type === 'image') {
+      const imgState = getPending.get(from);
+      if (imgState && imgState.orderId) {
+        const buyerName = msg._data?.notifyName || senderNum;
+        const caption =
+          `📸 *Bukti Pembayaran Masuk!*\n\n` +
+          `👤 Dari: ${buyerName} (${senderNum})\n` +
+          `🧾 Order ID: \`${imgState.orderId}\`\n` +
+          `🛒 Produk: ${imgState.productName}\n` +
+          `🎪 Event: ${imgState.title || '-'}\n` +
+          `🏢 Penyelenggara: ${imgState.organizer || '-'}\n` +
+          `💰 Total: ${rupiah(imgState.price)}\n\n` +
+          `Untuk approve: *.approve ${imgState.orderId}*\n` +
+          `Kirim pesan: *.kirim ${senderNum} [pesan]*\n` +
+          `_(Kalau foto kurang jelas, minta kirim ulang — bot forward lagi)_`;
+
+        // Download SEGERA sebelum pesan di-flush dari memory WA Web
+        let media = null;
+        try {
+          media = await msg.downloadMedia();
+          if (!media?.data) media = null;
+          if (media) console.log('[Media] Download berhasil:', media.mimetype);
+        } catch (e) {
+          const errStr = typeof e === 'string' ? e : (e?.message || JSON.stringify(e));
+          console.warn('[Media] downloadMedia gagal:', errStr);
+        }
+
+        // Update status & step
+        await apiPost(`/api/orders/${imgState.orderId}/status`, { status: 'PAYMENT_SUBMITTED' }).catch(() => {});
+        setPending.run({ ...imgState, step: 'WAIT_APPROVE', updatedAt: new Date().toISOString() });
+
+        if (OWNER_JID) {
+          if (media) {
+            // Download berhasil — kirim foto + caption sekaligus
+            try {
+              const fwdMedia = new MessageMedia(media.mimetype, media.data, 'bukti-bayar.jpg');
+              await client.sendMessage(OWNER_JID, fwdMedia, { caption });
+              console.log('[Owner] Foto + caption terkirim ke owner');
+            } catch (e) {
+              console.error('[Owner] Gagal kirim foto:', e?.message || e);
+              await client.sendMessage(OWNER_JID, caption).catch(() => {});
+            }
+          } else {
+            // Download gagal — kirim caption teks saja
+            console.warn('[Owner] Foto gagal didownload, kirim teks saja ke owner');
+            await client.sendMessage(OWNER_JID, caption).catch((e) => {
+              console.error('[Owner] Gagal kirim caption:', e?.message || e);
+            });
+          }
+        }
+
+        // Balas buyer
+        await msg.reply(
+          `✅ *Bukti pembayaran berhasil diterima!*\n\n` +
+          `Order ID: \`${imgState.orderId}\`\n\n` +
+          `Mohon tunggu verifikasi dari kami 🙏`
+        );
+      } else {
+        await msg.reply('Kirim bukti pembayaran setelah membuat order ya. Ketik *menu* untuk mulai.');
+      }
+      return;
+    }
+
+    // ── CONVERSATION FLOW ─────────────────────────────────────────────────────
+    const state = getPending.get(from);
+    const step  = state?.step;
+
+    // STEP: tanya judul event
+    if (step === 'ASK_TITLE') {
+      if (!text || text.length < 2) {
+        await msg.reply('Judul event tidak boleh kosong. Silakan ketik judul event kamu:');
+        return;
+      }
+      setPending.run({ ...state, step: 'ASK_ORGANIZER', title: text, updatedAt: new Date().toISOString() });
+      await msg.reply(
+        `✏️ *Judul event:* ${text}
+
+` +
+        `Sekarang ketik *penyelenggara / wilayah* event kamu:
+` +
+        `_(Contoh: Yayasan ABC — Jakarta)_`
+      );
+      return;
+    }
+
+    // STEP: tanya penyelenggara/wilayah
+    if (step === 'ASK_ORGANIZER') {
+      if (!text || text.length < 2) {
+        await msg.reply('Penyelenggara tidak boleh kosong. Silakan ketik penyelenggara / wilayah:');
+        return;
+      }
+      setPending.run({ ...state, step: 'CONFIRM_ORDER', organizer: text, updatedAt: new Date().toISOString() });
+
+      const s = getPending.get(from);
+      const planLabel = s.productId.includes('monthly') ? '1 Bulan'
+                      : s.productId.includes('yearly')  ? '1 Tahun'
+                      : 'Lifetime';
+      await msg.reply(
+        `📋 *Konfirmasi Order:*
+
+` +
+        `🛒 Produk: *${s.productName}*
+` +
+        `⏰ Paket: *${planLabel}*
+` +
+        `🎪 Judul Event: *${s.title}*
+` +
+        `🏢 Penyelenggara: *${text}*
+` +
+        `💰 Total: *${rupiah(s.price)}*
+
+` +
+        `Ketik *konfirmasi* untuk lanjut bayar, atau *batal* untuk membatalkan.`
+      );
+      return;
+    }
+
+    // Batal bisa dilakukan dari step manapun
+    if (lower === 'batal' || lower === 'cancel') {
+      delPending.run(from);
+      await msg.reply('❌ Dibatalkan. Ketik *menu* untuk mulai lagi.');
+      return;
+    }
+
+    // STEP: sudah kirim foto, menunggu owner approve
+    if (step === 'WAIT_APPROVE') {
+      if (lower === 'batal' || lower === 'cancel') {
+        // sudah ditangani global batal di atas, tidak sampai sini
+      }
+      await msg.reply(
+        `⏳ Bukti pembayaran kamu sudah kami terima dan sedang diverifikasi.\n\n` +
+        `Order ID: \`${state.orderId}\`\n\n` +
+        `Kalau foto kurang jelas, silakan *kirim foto baru* dan kami akan forward ke tim verifikasi. 📸`
+      );
+      return;
+    }
+
+    // STEP: waiting proof — remind user
+    if (step === 'WAIT_PROOF') {
+      await msg.reply(
+        `⏳ Order kamu masih menunggu konfirmasi pembayaran.\n\n` +
+        `Order ID: \`${state.orderId}\`\n` +
+        `Total: *${rupiah(state.price)}*\n\n` +
+        `Silakan *kirim foto/screenshot bukti pembayaran* ke sini ya! 📸\n` +
+        `Atau ketik *batal* untuk membatalkan order.`
+      );
+      return;
+    }
+
+    // ── TOP-LEVEL COMMANDS ────────────────────────────────────────────────────
+
+    // greeting / menu
+    if (!text || ['halo', 'hello', 'hi', 'hai', 'menu', 'start', '/start'].some(w => lower.includes(w))) {
+      await msg.reply(
+        `👋 *Halo! Selamat datang di LeonXLab Store!* 🎉\n\n` +
+        `Kami menyediakan software premium untuk event & bisnis Anda.\n\n` +
+        `📦 *Produk Tersedia:*\n` +
+        `1️⃣ *DonasiX3 — 1 Bulan* (${rupiah(500000)})\n` +
+        `2️⃣ *DonasiX3 — 1 Tahun* (${rupiah(1000000)})\n` +
+        `3️⃣ *LeonXLab Suite* — Lifetime (${rupiah(490000)})\n\n` +
+        `Ketik angka untuk memilih paket.\n` +
+        `Contoh: *1* untuk DonasiX3 bulanan\n\n` +
+        `📞 Butuh bantuan? Ketik *bantuan*`
+      );
+      return;
+    }
+
+    // bantuan
+    if (lower.includes('bantuan') || lower.includes('help')) {
+      await msg.reply(
+        `🆘 *Panduan LeonXLab Bot*\n\n` +
+        `*Cara Order:*\n` +
+        `1. Ketik angka untuk pilih produk\n` +
+        `2. Ketik *order* untuk konfirmasi\n` +
+        `3. Scan QRIS & bayar\n` +
+        `4. Kirim screenshot bukti bayar\n` +
+        `5. Tunggu konfirmasi & license\n\n` +
+        `*Perintah:*\n` +
+        `• *menu* — Lihat produk\n` +
+        `• *status* — Cek status order\n` +
+        `• *batal* — Batalkan order aktif\n\n` +
+        `❓ Masalah lain? Hubungi owner langsung.`
+      );
+      return;
+    }
+
+    // status order
+    if (lower.includes('status')) {
+      const active = getPending.get(from);
+      if (!active || !active.orderId) {
+        await msg.reply('📭 Kamu tidak memiliki order aktif saat ini.\nKetik *menu* untuk melihat produk.');
+        return;
+      }
+      await msg.reply(
+        `📋 *Status Order Kamu:*\n\n` +
+        `🛒 Produk: ${active.productName}\n` +
+        `🔑 Order ID: \`${active.orderId}\`\n` +
+        `🎫 DX3 Code: \`${active.dx3Code}\`\n` +
+        `📌 Status: ${
+          active.step === 'WAIT_PROOF'    ? 'Menunggu bukti pembayaran' :
+          active.step === 'WAIT_APPROVE'  ? '✅ Foto diterima — menunggu verifikasi' :
+          active.step
+        }\n` +
+        `💰 Total: ${rupiah(active.price)}\n\n` +
+        `Kirim *foto bukti bayar* untuk melanjutkan!`
+      );
+      return;
+    }
+
+    // pilih produk
+    const products = await getProducts();
+    let chosen = null;
+
+    if (text === '1') {
+      chosen = products.find(p => p.id === 'donasix3-monthly');
+    } else if (text === '2') {
+      chosen = products.find(p => p.id === 'donasix3-yearly');
+    } else if (text === '3' || lower.includes('suite') || lower.includes('leonxlab suite')) {
+      chosen = products.find(p => p.id === 'leonxlab-suite');
+    } else if (lower.includes('donasix3') || lower.includes('donasi')) {
+      // Tanya mau bulanan atau tahunan
+      await msg.reply(
+        `🛍️ *DonasiX3* — Pilih paket:\n\n` +
+        `1️⃣ *1 Bulan* — ${rupiah(500000)}\n` +
+        `2️⃣ *1 Tahun* — ${rupiah(1000000)}\n\n` +
+        `Ketik *1* atau *2* untuk memilih paket.`
+      );
+      return;
+    } else {
+      chosen = products.find(p => lower.includes(p.id.toLowerCase()) || lower.includes(p.name.toLowerCase()));
+    }
+
+    if (chosen) {
+      // show detail + ask to order
+      const planInfo = chosen.plan === 'monthly'
+        ? `⏰ Masa Berlaku: *1 Bulan*\n`
+        : chosen.plan === 'yearly'
+        ? `⏰ Masa Berlaku: *1 Tahun*\n`
+        : `⏰ Masa Berlaku: *Lifetime*\n`;
+
+      const detail =
+        `🛍️ *${chosen.name}* — ${chosen.planLabel}\n` +
+        `💰 Harga: *${rupiah(chosen.price)}*\n` +
+        planInfo + `\n` +
+        (chosen.id.startsWith('donasix3')
+          ? `✨ *Fitur:*\n• Live donation queue\n• Running text\n• Public overlay\n• Scene presets\n• Signed licensing\n\n`
+          : `✨ *Fitur:*\n• Customer portal\n• Order tracking\n• Billing dashboard\n• Audit logs\n\n`) +
+        `Ketik *order* untuk membeli produk ini!`;
+
+      setPending.run({
+        sender: from, step: 'ASK_TITLE',
+        productId: chosen.productId || chosen.id,
+        productName: `${chosen.name} (${chosen.planLabel})`,
+        price: chosen.price, currency: chosen.currency || 'IDR',
+        title: '', organizer: '', date: '', orderId: '', dx3Code: '',
+        updatedAt: new Date().toISOString(),
+      });
+      // Kirim detail produk lalu langsung minta judul event
+      await msg.reply(detail + `
+
+✏️ Ketik *judul event* kamu untuk melanjutkan:`);
+      return;
+    }
+
+    // Jika sedang di CONFIRM_ORDER tapi ketik sesuatu selain konfirmasi
+    if (step === 'CONFIRM_ORDER' && lower !== 'konfirmasi' && lower !== 'ok' && lower !== 'ya' && lower !== 'yes') {
+      const s2 = getPending.get(from);
+      const pl = s2?.productId?.includes('monthly') ? '1 Bulan' : s2?.productId?.includes('yearly') ? '1 Tahun' : 'Lifetime';
+      await msg.reply(
+        `📋 *Konfirmasi Order:*
+
+` +
+        `🛒 Produk: *${s2?.productName}*
+` +
+        `⏰ Paket: *${pl}*
+` +
+        `🎪 Judul Event: *${s2?.title}*
+` +
+        `🏢 Penyelenggara: *${s2?.organizer}*
+` +
+        `💰 Total: *${rupiah(s2?.price)}*
+
+` +
+        `Ketik *konfirmasi* untuk lanjut bayar, atau *batal* untuk membatalkan.`
+      );
+      return;
+    }
+
+    // confirm order setelah user ketik 'konfirmasi'
+    if (step === 'CONFIRM_ORDER' && (lower === 'konfirmasi' || lower === 'ok' || lower === 'ya' || lower === 'yes')) {
+      const s = getPending.get(from);
+      if (!s) {
+        await msg.reply('Pilih produk dulu ya! Ketik *menu*.');
+        return;
+      }
+
+      // Buat customer (upsert by WA number)
+      const name     = msg._data?.notifyName || senderNum;
+      const email    = `${senderNum}@wa.local`;
+
+      // Buat/ambil customer dari API
+      const custJson = await apiPost('/api/customers', { name, email });
+      const customerId = custJson.customerId || custJson.id;
+      if (!customerId) {
+        console.error('[API] customer creation failed:', JSON.stringify(custJson));
+        await msg.reply('❌ Gagal membuat profil. Coba lagi atau hubungi owner.');
+        return;
+      }
+
+      // Buat order
+      // Gunakan s.productId (slug DB) — sudah di-resolve saat pilih produk
+      const orderJson = await apiPost('/api/orders', {
+        customerId,
+        productId: s.productId,
+        total: s.price,
+        currency: s.currency,
+      });
+      // Normalize: API mungkin return 'id' atau 'orderId'
+      if (!orderJson.orderId && orderJson.id) orderJson.orderId = orderJson.id;
+      if (!orderJson.orderId) {
+        await msg.reply('❌ Gagal membuat order. Coba lagi atau hubungi owner.');
+        console.error('order creation failed:', orderJson);
+        return;
+      }
+
+      // Hitung label masa berlaku
+      const planLabel = s.productId.endsWith('-monthly') ? '1 Bulan'
+                      : s.productId.endsWith('-yearly')  ? '1 Tahun'
+                      : 'Lifetime';
+
+      const updatedState = {
+        ...s,
+        step: 'WAIT_PROOF',
+        orderId: orderJson.orderId,
+        dx3Code: orderJson.dx3Code,
+        updatedAt: new Date().toISOString(),
+      };
+      setPending.run(updatedState);
+
+      // Simpan nomor WA pembeli ke order supaya approve bisa notif balik dengan benar
+      apiPost(`/api/orders/${orderJson.orderId}/wa`, { waNumber: from }).catch(() => {});
+
+      // Ringkasan order + QRIS
+      const summary =
+        `✅ *Order berhasil dibuat!*\n\n` +
+        `🛒 Produk: *${s.productName}*\n` +
+        `⏰ Masa Berlaku: *${planLabel}*\n` +
+        `🎪 Judul Event: *${s.title}*\n` +
+        `🏢 Penyelenggara: *${s.organizer}*\n` +
+        `💰 Total: *${rupiah(s.price)}*\n` +
+        `🔑 Order ID: \`${orderJson.orderId}\`\n` +
+        `🎫 DX3 Code: \`${orderJson.dx3Code}\`\n\n` +
+        `📲 *Silakan scan QRIS di bawah ini untuk melakukan pembayaran.*\n` +
+        `Setelah bayar, *kirimkan screenshot / foto bukti pembayaran* ke sini ya!`;
+
+      await sendQRIS(from, summary, s.price, orderJson.orderId);
+
+      // Notif ke owner
+      if (OWNER_JID) {
+        const ownerNotif =
+          `🔔 *Order Baru Masuk!*\n\n` +
+          `👤 Pembeli: ${name} (${senderNum})\n` +
+          `🛒 Produk: ${s.productName}\n` +
+          `⏰ Paket: ${planLabel}\n` +
+          `🎪 Event: ${s.title}\n` +
+          `🏢 Penyelenggara: ${s.organizer}\n` +
+          `💰 Total: ${rupiah(s.price)}\n` +
+          `🔑 Order ID: \`${orderJson.orderId}\`\n` +
+          `🎫 DX3: \`${orderJson.dx3Code}\`\n\n` +
+          `Tunggu bukti pembayaran dari user.\n` +
+          `Untuk approve: *.approve ${orderJson.orderId}*`;
+        await client.sendMessage(OWNER_JID, ownerNotif);
+      }
+      return;
+    }
+
+    // default
+    await msg.reply(
+      `🤖 Maaf, saya tidak mengerti perintah itu.\n\n` +
+      `Ketik *menu* untuk melihat produk atau *bantuan* untuk panduan.`
+    );
+
+  } catch (err) {
+    console.error('message handler error:', err);
+  }
+});
+
+// ── Approve handler ───────────────────────────────────────────────────────────
+async function handleApprove(ownerJid, orderId) {
+  try {
+    const res = await apiPost(`/api/orders/${orderId}/approve`, {});
+
+    if (!res.ok) {
+      await client.sendMessage(ownerJid, `❌ Gagal approve: ${res.error || JSON.stringify(res)}`);
+      return;
+    }
+
+    const compactCode = res.compactCode || '-';
+    const expLabel    = res.expiresAt
+      ? new Date(res.expiresAt).toLocaleDateString('id-ID', { day:'2-digit', month:'long', year:'numeric' })
+      : 'Lifetime';
+
+    // Konfirmasi ke owner
+    await client.sendMessage(ownerJid,
+      `✅ *Order berhasil di-approve!*\n\n` +
+      `🔑 Order ID: \`${orderId}\`\n` +
+      `🎫 Compact Code: \`${compactCode}\`\n` +
+      `📅 Berlaku: ${expLabel}\n\n` +
+      `_Notifikasi + license code sudah dikirim ke pembeli._`
+    );
+
+    // Kirim license ke buyer — lewat /bot/notify-approved (API yang trigger ini)
+    // API orders.ts sudah handle pengiriman ke buyer via endpoint ini
+
+  } catch (err) {
+    console.error('approve error:', err);
+    await client.sendMessage(ownerJid, `❌ Gagal approve order ${orderId}: ${err.message}`);
+  }
+}
+
+// ── Express API ───────────────────────────────────────────────────────────────
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+app.get('/bot/status', (_req, res) => {
+  res.json({ ready: botReady, hasQR: Boolean(latestQR) });
+});
+
+app.get('/bot/qr', (_req, res) => {
+  if (!latestQR) return res.status(204).send({});
+  return res.json({ qr: latestQR });
+});
+
+app.post('/bot/send', async (req, res) => {
+  const { jid, text } = req.body;
+  if (!botReady) return res.status(503).json({ error: 'bot not connected' });
+  try {
+    await client.sendMessage(jid, text);
+    return res.json({ ok: true });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// Called by API after approve — looks up buyer JID from pending_orders table
+app.post('/bot/notify-approved', async (req, res) => {
+  const { orderId, message } = req.body;
+  if (!orderId || !message) return res.status(400).json({ error: 'orderId and message required' });
+  try {
+    const pending = db.prepare('SELECT * FROM pending_orders WHERE orderId = ?').get(orderId);
+    if (pending && pending.sender) {
+      if (botReady) {
+        // Kirim license ke buyer BARU SEKARANG (setelah approve)
+        await client.sendMessage(pending.sender, message);
+      }
+      delPending.run(pending.sender);
+      return res.json({ ok: true, sentTo: pending.sender });
+    }
+    return res.status(404).json({ error: 'No pending order found for orderId', orderId });
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+// ── Session save endpoint (dipanggil setelah scan QR berhasil di Heroku) ─────
+// Setelah scan QR pertama kali: GET /bot/export-session → copy value → set di Heroku Config Vars
+app.get('/bot/export-session', async (_req, res) => {
+  if (!IS_HEROKU) return res.json({ note: 'Hanya diperlukan di Heroku' });
+  try {
+    const sessionDir = `${SESSION_DIR}/session`;
+    if (!existsSync(sessionDir)) return res.status(404).json({ error: 'Session belum ada, scan QR dulu' });
+    const { readdirSync } = await import('node:fs');
+    const files = readdirSync(sessionDir);
+    const session = {};
+    for (const f of files) {
+      session[f] = readFileSync(`${sessionDir}/${f}`, 'utf8');
+    }
+    const sessionJson = JSON.stringify(session);
+    res.json({
+      ok: true,
+      instruction: 'Copy nilai WA_SESSION di bawah ini ke Heroku Config Vars',
+      WA_SESSION: sessionJson,
+    });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.listen(PORT, () => console.log(`🤖 Bot service on http://localhost:${PORT}`));
+
+// ── Start ─────────────────────────────────────────────────────────────────────
+client.initialize().catch(console.error);
