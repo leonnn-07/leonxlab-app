@@ -31,7 +31,12 @@ app.use('/uploads', express.static(paymentProofsDir));
 app.use(cookieParser());
 app.use(rateLimit({ windowMs: 60 * 1000, max: 200 }));
 runMigrations();
-seedDefaultData();
+try {
+    seedDefaultData();
+}
+catch (error) {
+    console.error('[seed] Failed to seed default products:', error);
+}
 startPaymentPolling();
 app.get('/health', (_, res) => res.json({ ok: true }));
 app.use('/api/auth', authRoutes);

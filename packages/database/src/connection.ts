@@ -5,7 +5,13 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const databaseUrl = process.env.DATABASE_URL || './data/leonxlab.db';
+const configuredDatabaseUrl = process.env.SQLITE_DATABASE_URL || process.env.DATABASE_URL || './data/leonxlab.db';
+const databaseUrl = /^(postgres|postgresql):\/\//i.test(configuredDatabaseUrl)
+  ? './data/leonxlab.db'
+  : configuredDatabaseUrl;
+if (databaseUrl !== configuredDatabaseUrl) {
+  console.warn('[database] PostgreSQL DATABASE_URL detected, using local SQLite fallback. PostgreSQL migration is not active yet.');
+}
 const resolvedPath = path.isAbsolute(databaseUrl) ? databaseUrl : path.resolve(process.cwd(), databaseUrl);
 fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
 
