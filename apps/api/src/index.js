@@ -47,6 +47,10 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/customers', customerRoutes);
 app.use('/api/downloads', downloadRoutes);
 app.use('/api/config', configRoutes);
+app.use((error, _req, res, _next) => {
+    console.error('[api] unhandled request error:', error);
+    return res.status(500).json({ ok: false, error: 'Internal server error' });
+});
 app.listen(config.port, () => {
     console.log(`LeonXLab API running on http://localhost:${config.port}`);
 });

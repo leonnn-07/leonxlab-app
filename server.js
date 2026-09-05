@@ -30,7 +30,7 @@ startChild('api', process.execPath, [path.join(rootDir, 'node_modules', 'tsx', '
   PORT: String(apiPort),
   APP_URL: process.env.APP_URL || `http://localhost:${publicPort}`,
 });
-startChild('bot', process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'index.js')], {
+startChild('bot', process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'baileys.js')], {
   PORT: String(botPort),
   API_BASE: `http://127.0.0.1:${apiPort}`,
   BOT_API_BASE: `http://127.0.0.1:${botPort}`,
