@@ -3,10 +3,20 @@ import { z } from 'zod';
 import { getDatabase } from '@database/connection';
 import { slugify } from '@shared/utils';
 import { randomUUID } from 'node:crypto';
+import { seedDefaultData } from '../seed.js';
 export const productRoutes = Router();
 productRoutes.get('/', (_req, res) => {
     const db = getDatabase();
-    const rows = db.prepare('SELECT * FROM products ORDER BY createdAt DESC').all();
+    let rows = db.prepare("SELECT * FROM products WHERE status != 'archived' ORDER BY createdAt DESC").all();
+    if (!rows.length) {
+        try {
+            seedDefaultData();
+            rows = db.prepare("SELECT * FROM products WHERE status != 'archived' ORDER BY createdAt DESC").all();
+        }
+        catch (error) {
+            console.error('[products] Failed to self-heal product seed:', error);
+        }
+    }
     return res.json(rows);
 });
 productRoutes.get('/:slug', (req, res) => {
