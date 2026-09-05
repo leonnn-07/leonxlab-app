@@ -25,7 +25,7 @@ function resolveProductId(productId) {
     if (product)
         return product;
     const allProducts = db.prepare('SELECT id, slug, name FROM products').all();
-    const baseSlug = productId.replace(/-monthly$|-yearly$|-lifetime$/, '');
+    const baseSlug = productId.replace(/-trial$|-monthly$|-yearly$|-lifetime$/, '');
     return allProducts.find((p) => p.slug === productId || p.slug === baseSlug) || null;
 }
 // Pastikan kolom opsional ada (migrasi aman)

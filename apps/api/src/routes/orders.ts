@@ -28,7 +28,7 @@ function resolveProductId(productId: string): { id: string; slug: string; name: 
   let product = db.prepare('SELECT id, slug, name FROM products WHERE id = ?').get(productId) as any;
   if (product) return product;
   const allProducts = db.prepare('SELECT id, slug, name FROM products').all() as any[];
-  const baseSlug = productId.replace(/-monthly$|-yearly$|-lifetime$/, '');
+  const baseSlug = productId.replace(/-trial$|-monthly$|-yearly$|-lifetime$/, '');
   return allProducts.find((p: any) => p.slug === productId || p.slug === baseSlug) || null;
 }
 
