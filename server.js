@@ -1,0 +1,60 @@
+import express from 'express';
+import http from 'node:http';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import httpProxy from 'http-proxy';
+
+const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const publicPort = Number(process.env.PORT || 5000);
+const apiPort = Number(process.env.INTERNAL_API_PORT || 3002);
+const botPort = Number(process.env.INTERNAL_BOT_PORT || 4002);
+const webRoot = path.join(rootDir, 'apps', 'web', 'dist');
+const proxy = httpProxy.createProxyServer({ changeOrigin: true });
+const children = [];
+
+function startChild(command, args, env) {
+  const child = spawn(command, args, { cwd: rootDir, env: { ...process.env, ...env }, stdio: 'inherit' });
+  children.push(child);
+  child.on('exit', (code, signal) => console.error(`[heroku] child exited: ${command} code=${code} signal=${signal}`));
+  return child;
+}
+
+startChild(process.execPath, [path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'apps/api/src/index.ts'], {
+  PORT: String(apiPort),
+  APP_URL: process.env.APP_URL || `http://localhost:${publicPort}`,
+});
+startChild(process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'index.js')], {
+  PORT: String(botPort),
+  API_BASE: `http://127.0.0.1:${apiPort}`,
+  BOT_API_BASE: `http://127.0.0.1:${botPort}`,
+});
+
+const app = express();
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'leonxlab-app' }));
+app.use((req, res, next) => {
+  if (req.url.startsWith('/api/') || req.url.startsWith('/uploads/') || req.url.startsWith('/bot/')) {
+    const targetPort = req.url.startsWith('/bot/') ? botPort : apiPort;
+    proxy.web(req, res, { target: `http://127.0.0.1:${targetPort}` }, (error) => {
+      if (!res.headersSent) res.status(502).json({ error: 'Internal service unavailable' });
+      console.error('[heroku] proxy error:', error.message);
+    });
+    return;
+  }
+  next();
+});
+app.use(express.static(webRoot));
+app.get('*', (_req, res) => res.sendFile(path.join(webRoot, 'index.html')));
+
+const server = app.listen(publicPort, '0.0.0.0', () => {
+  console.log(`[heroku] LeonXLab single app listening on ${publicPort}`);
+});
+
+function shutdown(signal) {
+  console.log(`[heroku] ${signal}, shutting down services`);
+  server.close();
+  for (const child of children) child.kill('SIGTERM');
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

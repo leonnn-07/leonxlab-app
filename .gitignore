@@ -26,6 +26,8 @@ release/
 *.zip
 vitest-result.json
 coverage/
+apps/web/dist/
+apps/api/dist/
 
 # Logs and OS/editor files
 *.log
