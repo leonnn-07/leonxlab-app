@@ -6,6 +6,12 @@ import { licenseService } from '../services/licenseService.js';
 
 export const licenseRoutes = Router();
 
+licenseRoutes.get('/lookup/:compactCode', (req, res) => {
+  const license = licenseService.getLicenseByCompactCode(req.params.compactCode);
+  if (!license) return res.status(404).json({ ok: false, error: 'License code not found' });
+  return res.json({ ok: true, referenceCode: license.referenceCode, compactCode: license.compactCode });
+});
+
 licenseRoutes.get('/activate/:referenceCode', async (req, res) => {
   const ref = req.params.referenceCode;
   const row = licenseService.getLicenseByReference(ref);
