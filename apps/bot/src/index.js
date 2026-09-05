@@ -64,8 +64,46 @@ client.on('message', async (msg) => {
     const text = String(msg.body || '').trim();
     if (!text)
         return;
+
+async function handlePaymentConfigCommand(ownerChatId, text) {
+    const match = text.match(/^payment\s+(bearer|refresh|merchant|browser|status)(?:\s+([\s\S]+))?$/i);
+    if (!match) return false;
+    const field = match[1].toLowerCase();
+    const value = String(match[2] || '').trim();
+    if (field === 'status') {
+        const status = await apiRequest('/api/admin/payment-integration/internal', { headers: { 'x-payment-config-secret': process.env.PAYMENT_CONFIG_SECRET || '' } }).catch(() => null);
+        await client.sendMessage(ownerChatId, status
+            ? `Payment poller: ${status.status}\nPolling aktif: ${status.polling ? 'ya' : 'tidak'}${status.lastError ? `\nError: ${status.lastError}` : ''}`
+            : 'Status payment poller tidak bisa dibaca dari bot.');
+        return true;
+    }
+    if (!value) {
+        await client.sendMessage(ownerChatId, `Format: payment ${field} <nilai baru>`);
+        return true;
+    }
+    const payload = field === 'bearer'
+        ? { bearerToken: value }
+        : field === 'refresh'
+            ? { refreshCookie: value }
+            : field === 'merchant'
+                ? { merchantId: value }
+                : { browserId: value };
+    try {
+        await apiRequest('/api/admin/payment-integration/internal', {
+            method: 'PUT',
+            headers: { 'x-payment-config-secret': process.env.PAYMENT_CONFIG_SECRET || '' },
+            body: JSON.stringify(payload),
+        });
+        await client.sendMessage(ownerChatId, `✅ Payment ${field} berhasil diperbarui. Token tidak ditampilkan.`);
+    }
+    catch (error) {
+        await client.sendMessage(ownerChatId, `❌ Gagal memperbarui payment ${field}: ${error.message}`);
+    }
+    return true;
+}
     const isOwner = await isOwnerMessage(msg);
     if (isOwner) {
+        if (await handlePaymentConfigCommand(msg.from, text)) return;
         const approval = parseApprovalCommand(text);
         if (approval.approved) {
             await handleApprove(msg.from, approval.orderId);

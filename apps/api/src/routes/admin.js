@@ -4,6 +4,20 @@ import { getDatabase } from '@database/connection';
 import { config } from '../config.js';
 import { getPaymentIntegrationStatus, savePaymentSettings } from '../services/paymentPollingService.js';
 export const adminRoutes = Router();
+adminRoutes.put('/payment-integration/internal', (req, res) => {
+    if (!config.paymentConfigSecret || req.headers['x-payment-config-secret'] !== config.paymentConfigSecret) {
+        return res.status(403).json({ ok: false, message: 'Internal payment configuration access denied' });
+    }
+    const body = req.body || {};
+    savePaymentSettings({ merchantId: typeof body.merchantId === 'string' ? body.merchantId : undefined, bearerToken: typeof body.bearerToken === 'string' ? body.bearerToken : undefined, refreshCookie: typeof body.refreshCookie === 'string' ? body.refreshCookie : undefined, browserId: typeof body.browserId === 'string' ? body.browserId : undefined });
+    return res.json({ ok: true, message: 'Payment credentials updated securely.' });
+});
+adminRoutes.get('/payment-integration/internal', (req, res) => {
+    if (!config.paymentConfigSecret || req.headers['x-payment-config-secret'] !== config.paymentConfigSecret) {
+        return res.status(403).json({ ok: false, message: 'Internal payment configuration access denied' });
+    }
+    return res.json({ ok: true, ...getPaymentIntegrationStatus() });
+});
 function requireAdmin(req, res, next) {
     const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
     if (!token) {

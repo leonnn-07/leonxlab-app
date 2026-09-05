@@ -22,6 +22,7 @@ export const config = {
   paymentAmountScale: Number(process.env.PAYMENT_AMOUNT_SCALE || 100),
   paymentPollIntervalMs: Number(process.env.PAYMENT_POLL_INTERVAL_MS || 15000),
   paymentHealthIntervalMs: Number(process.env.PAYMENT_HEALTH_INTERVAL_MS || 60000),
+  paymentConfigSecret: process.env.PAYMENT_CONFIG_SECRET || '',
   licenseProdPublicKey: process.env.LICENSE_PROD_PUBLIC_KEY || '',
   licenseDevPublicKey: process.env.LICENSE_DEV_PUBLIC_KEY || '',
 };
