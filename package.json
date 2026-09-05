@@ -21,6 +21,8 @@
     "db:seed": "tsx apps/api/src/scripts/seed.ts"
   },
   "dependencies": {
+    "@supabase/ssr": "^0.12.6",
+    "@supabase/supabase-js": "^2.115.0",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^11.10.0",
     "cookie-parser": "^1.4.6",

@@ -8,6 +8,7 @@ const webPort = Number(process.env.PORT || 5175);
 
 export default defineConfig({
   root: __dirname,
+  envDir: path.resolve(__dirname, '../..'),
   plugins: [react()],
   resolve: {
     alias: {
