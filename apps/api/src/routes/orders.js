@@ -166,21 +166,33 @@ orderRoutes.post('/:id/payment-proof', async (req, res) => {
     try {
         const botBaseUrl = process.env.BOT_API_BASE || 'http://127.0.0.1:4002';
         const orderUrl = `${process.env.APP_URL || 'http://localhost:5175'}/orders/${order.id}`;
-        await fetch(`${botBaseUrl}/bot/notify-new-payment`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const notification = {
                 orderId: order.id,
                 customerName: customerName || 'Customer',
                 amount: Number(order.total || 0),
                 proofUrl: proofUrl.startsWith('/') ? `${process.env.APP_URL || 'http://localhost:3002'}${proofUrl}` : proofUrl,
                 productName: productName || order.title || order.id,
                 orderUrl,
-            }),
-        });
+        };
+        let lastFailure = 'WhatsApp bot tidak merespons';
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+            const response = await fetch(`${botBaseUrl}/bot/notify-new-payment`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(notification),
+            });
+            if (response.ok)
+                break;
+            const body = await response.text().catch(() => '');
+            lastFailure = body || `Bot returned HTTP ${response.status}`;
+            if (attempt < 2)
+                await new Promise((resolve) => setTimeout(resolve, 1000));
+            if (attempt === 2)
+                throw new Error(lastFailure);
+        }
     }
     catch (e) {
-        console.error('Failed to notify owner about payment proof', e);
+        console.error('Failed to notify owner about payment proof:', e instanceof Error ? e.message : e);
     }
     return res.json({ ok: true, orderId: order.id, status: 'PAYMENT_SUBMITTED' });
 });
