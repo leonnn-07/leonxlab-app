@@ -21,10 +21,10 @@ function calcExpiresAt(productId) {
 // Helper: resolve productId slug → UUID di DB
 function resolveProductId(productId) {
     const db = getDatabase();
-    let product = db.prepare('SELECT id, slug, name FROM products WHERE id = ?').get(productId);
+    let product = db.prepare('SELECT id, slug, name, testModeEnabled FROM products WHERE id = ?').get(productId);
     if (product)
         return product;
-    const allProducts = db.prepare('SELECT id, slug, name FROM products').all();
+    const allProducts = db.prepare('SELECT id, slug, name, testModeEnabled FROM products').all();
     const baseSlug = productId.replace(/-trial$|-monthly$|-yearly$|-lifetime$/, '');
     return allProducts.find((p) => p.slug === productId || p.slug === baseSlug) || null;
 }
@@ -111,6 +111,12 @@ orderRoutes.post('/', (req, res) => {
     const dx3Suffix = randomBytes(8).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 13).toUpperCase();
     const dx3Code = `DX3${dx3Suffix}`;
     const isTrial = parsed.data.licenseType === 'trial';
+    if (isTrial && (!resolvedProduct || Number(resolvedProduct.testModeEnabled) !== 1)) {
+        return res.status(400).json({ error: 'Testing mode is disabled for this product' });
+    }
+    if (isTrial && parsed.data.total !== 1) {
+        return res.status(400).json({ error: 'Testing mode must use a total of Rp 1' });
+    }
     const openAmounts = new Set(db.prepare("SELECT paymentAmount FROM orders WHERE status = 'WAITING_PAYMENT'").all().map((row) => Number(row.paymentAmount)));
     let uniqueSuffix = 100 + Math.floor(Math.random() * 900);
     while (openAmounts.has(parsed.data.total + uniqueSuffix))
