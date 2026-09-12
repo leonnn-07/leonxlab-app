@@ -98,4 +98,19 @@ app.post('/bot/send', async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   try { await sock.sendMessage(req.body.jid, { text: String(req.body.text || '') }); return res.json({ ok: true }); } catch (error) { return res.status(500).json({ ok: false, message: error.message }); }
 });
+app.post('/api/send-otp', async (req, res) => {
+  if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
+  const phone = String(req.body?.phone || '').replace(/\D/g, '');
+  const otp = String(req.body?.otp || '').trim();
+  if (!phone || !otp) return res.status(400).json({ ok: false, message: 'Nomor dan OTP wajib diisi' });
+  const normalizedPhone = phone.startsWith('0') ? `62${phone.slice(1)}` : phone.startsWith('8') ? `62${phone}` : phone;
+  const jid = `${normalizedPhone}@s.whatsapp.net`;
+  try {
+    await sock.sendMessage(jid, { text: `Kode OTP LeonXLab Anda: *${otp}*. Kode berlaku selama 5 menit.` });
+    return res.json({ ok: true, message: 'OTP berhasil dikirim via WhatsApp Web.' });
+  } catch (error) {
+    console.error('Failed to send OTP via Baileys:', error);
+    return res.status(500).json({ ok: false, message: error.message });
+  }
+});
 app.listen(port, () => { console.log(`Baileys bot service listening on http://localhost:${port}`); connect().catch((error) => console.error('[baileys] startup failed', error)); });
