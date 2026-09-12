@@ -83,7 +83,7 @@ productRoutes.patch('/:id', (req, res) => {
     price: z.number().nonnegative().optional(),
     status: z.enum(['draft', 'published', 'archived']).optional(),
     features: z.array(z.string()).optional(),
-    screenshots: z.array(z.string().url()).optional(),
+    screenshots: z.array(z.string().url()).default([]).optional(),
     testModeEnabled: z.boolean().optional(),
   }).safeParse(req.body);
   if (!parsed.success || Object.keys(parsed.data).length === 0) return res.status(400).json({ error: 'Invalid product update' });

@@ -116,7 +116,13 @@ export function AdminDashboardPage() {
       const data = await readApiResponse(res);
       const visible = data.filter((product: any) => product.slug === 'donasix3' && product.status !== 'archived');
       setProducts(visible);
-      setProductScreenshots(Object.fromEntries(visible.map((product: any) => [product.id, Array.isArray(product.screenshots) ? product.screenshots.join('\n') : product.screenshots || ''])));
+      setProductScreenshots(Object.fromEntries(visible.map((product: any) => {
+        let screenshots = product.screenshots;
+        if (typeof screenshots === 'string') {
+          try { screenshots = JSON.parse(screenshots); } catch { screenshots = []; }
+        }
+        return [product.id, Array.isArray(screenshots) ? screenshots.join('\n') : ''];
+      })));
       setProductPrices(Object.fromEntries(visible.map((product: any) => [product.id, String(product.price ?? 0)])));
       setProductTestModes(Object.fromEntries(visible.map((product: any) => [product.id, Boolean(product.testModeEnabled)])));
     } catch (e) {
