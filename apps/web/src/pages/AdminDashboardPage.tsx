@@ -124,12 +124,13 @@ export function AdminDashboardPage() {
     }
   }, []);
 
-  const saveProductSettings = async (productId: string) => {
+  const saveProductSettings = async (productId: string, testModeOverride?: boolean) => {
     const screenshots = (productScreenshots[productId] || '').split('\n').map((url) => url.trim()).filter(Boolean);
+    const testModeEnabled = testModeOverride ?? Boolean(productTestModes[productId]);
     const response = await fetch(`/api/products/${productId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ screenshots, price: Number(productPrices[productId] || 0), testModeEnabled: Boolean(productTestModes[productId]) }),
+      body: JSON.stringify({ screenshots, price: Number(productPrices[productId] || 0), testModeEnabled }),
     });
     if (!response.ok) alert('Failed to save product settings');
     else await loadProducts();
@@ -580,10 +581,23 @@ export function AdminDashboardPage() {
                       className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-200"
                     />
                     <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-cyan-600 px-3 py-1 text-xs text-white">Simpan harga & media</button>
-                    <label className="mt-3 flex items-center gap-2 text-sm text-slate-200">
+                    <div className="mt-4 flex items-center justify-between gap-3 rounded border border-amber-500/30 bg-amber-500/10 p-3">
+                      <label className="flex items-center gap-2 text-sm text-slate-200">
                       <input type="checkbox" checked={Boolean(productTestModes[p.id])} onChange={(e) => setProductTestModes((current) => ({ ...current, [p.id]: e.target.checked }))} />
                       Aktifkan testing Rp 1
-                    </label>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextValue = !Boolean(productTestModes[p.id]);
+                          setProductTestModes((current) => ({ ...current, [p.id]: nextValue }));
+                          void saveProductSettings(p.id, nextValue);
+                        }}
+                        className="shrink-0 rounded bg-amber-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-400"
+                      >
+                        {productTestModes[p.id] ? 'Matikan' : 'Aktifkan'}
+                      </button>
+                    </div>
                 </div>
               ))}
             </div>
