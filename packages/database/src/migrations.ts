@@ -36,6 +36,7 @@ export function runMigrations() {
       status TEXT NOT NULL DEFAULT 'published',
       features TEXT NOT NULL DEFAULT '[]',
       screenshots TEXT NOT NULL DEFAULT '[]',
+      testModeEnabled INTEGER NOT NULL DEFAULT 0,
       createdAt TEXT NOT NULL,
       updatedAt TEXT NOT NULL
     );
@@ -193,6 +194,8 @@ export function runMigrations() {
       updatedAt TEXT NOT NULL
     );
   `);
+
+  try { db.exec('ALTER TABLE products ADD COLUMN testModeEnabled INTEGER NOT NULL DEFAULT 0'); } catch {}
 
   const indexesSql = `
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);

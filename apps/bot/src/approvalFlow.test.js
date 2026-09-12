@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow';
 describe('owner notification and approval flow', () => {
-    it('includes order id and payment proof url in the owner WhatsApp notification', () => {
+    it('includes order id, proof url, and direct order link in the owner WhatsApp notification', () => {
         const msg = buildOwnerNotification({
             orderId: 'DX3-123ABC',
             customerName: 'Budi',
             amount: 500000,
             proofUrl: 'https://example.com/proof/abc123.jpg',
             productName: 'DonasiX3',
+            orderUrl: 'http://localhost:5175/orders/DX3-123ABC',
         });
         expect(msg).toContain('DX3-123ABC');
         expect(msg).toContain('https://example.com/proof/abc123.jpg');
+        expect(msg).toContain('http://localhost:5175/orders/DX3-123ABC');
         expect(msg).toContain('Budi');
     });
     it('accepts owner approval replies like acc and acc DX3-123ABC', () => {

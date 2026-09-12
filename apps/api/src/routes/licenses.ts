@@ -14,10 +14,10 @@ licenseRoutes.get('/lookup/:compactCode', (req, res) => {
 
 licenseRoutes.get('/activate/:referenceCode', async (req, res) => {
   const ref = req.params.referenceCode;
-  const row = licenseService.getLicenseByReference(ref);
+  const row = licenseService.getLicenseByReference(ref) || licenseService.getLicenseByCompactCode(ref);
   if (!row) return res.status(404).json({ error: 'License reference not found' });
 
-  const result = await licenseService.activateLicense(ref);
+  const result = await licenseService.activateLicense(row.referenceCode);
   if (!result.ok || !result.payload) return res.status(400).json(result);
 
   const payload = {
@@ -67,7 +67,6 @@ licenseRoutes.patch('/:id', async (req, res) => {
     organizer: z.string().optional(),
     year: z.number().int().positive().optional(),
     expiresAt: z.string().nullable().optional(),
-    operatingDate: z.string().optional(),
     licenseType: z.string().optional(),
     environment: z.enum(['production', 'development']).optional(),
     status: z.enum(['active', 'expired', 'revoked']).optional(),
@@ -107,7 +106,6 @@ licenseRoutes.post('/', async (req, res) => {
     year: z.number().int().positive().optional(),
     licenseType: z.string(),
     environment: z.enum(['production', 'development']),
-    operatingDate: z.string(),
     expiresAt: z.string().nullable().optional(),
     maxActivations: z.number().int().positive(),
     features: z.array(z.string()).default([]),
@@ -136,7 +134,7 @@ licenseRoutes.post('/', async (req, res) => {
     environment: parsed.data.environment,
     licenseType: parsed.data.licenseType,
     issuedAt: new Date().toISOString(),
-    operatingDate: parsed.data.operatingDate,
+    operatingDate: new Date().toISOString().slice(0, 10),
     expiresAt: parsed.data.expiresAt || null,
     maxActivations: parsed.data.maxActivations,
     features: parsed.data.features,

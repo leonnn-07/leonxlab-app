@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
+import { formatCurrency } from '@shared/utils';
+
+type Product = {
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  price: number;
+  platform: string;
+};
 
 export function HomePage() {
   const [phone, setPhone] = useState<string | null>(() => localStorage.getItem('leonxlab_phone'));
+  const [products, setProducts] = useState<Product[]>([]);
 
   useEffect(() => {
     const token = localStorage.getItem('leonxlab_token');
@@ -16,6 +27,13 @@ export function HomePage() {
         if (nextPhone) localStorage.setItem('leonxlab_phone', nextPhone);
       })
       .catch(() => setPhone(null));
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/products')
+      .then((response) => response.ok ? response.json() : [])
+      .then((rows: Product[]) => setProducts(rows.filter((product) => product.category && product.price >= 0).slice(0, 3)))
+      .catch(() => setProducts([]));
   }, []);
 
   return (
@@ -69,21 +87,19 @@ export function HomePage() {
             <div className="relative">
               <div className="page-card relative overflow-hidden border border-slate-700/80 bg-slate-900/70 p-4 sm:p-5">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="rounded-2xl border border-slate-700 bg-slate-950/80 p-4">
-                    <p className="text-[10px] uppercase tracking-[0.22em] text-cyan-300">Product</p>
-                    <h2 className="mt-3 text-2xl font-black text-white">DonasiX3</h2>
-                    <p className="mt-2 text-sm text-slate-300">Donation control & live display system</p>
-                  </div>
-                  <div className="rounded-2xl border border-slate-700 bg-slate-950/80 p-4">
-                    <p className="text-[10px] uppercase tracking-[0.22em] text-violet-300">Stack</p>
-                    <h2 className="mt-3 text-2xl font-black text-white">API</h2>
-                    <p className="mt-2 text-sm text-slate-300">License-ready workflow automation</p>
-                  </div>
+                  {(products.length ? products.slice(0, 2) : [{ name: 'Memuat katalog', category: 'Digital products', description: 'Katalog sedang disiapkan.', price: 0, platform: 'Web', slug: '' }]).map((product) => (
+                    <a key={product.slug || product.name} href={product.slug ? `/products/${product.slug}` : '/store'} className="rounded-2xl border border-slate-700 bg-slate-950/80 p-4 transition hover:border-cyan-400/60">
+                      <p className="text-[10px] uppercase tracking-[0.22em] text-cyan-300">{product.category}</p>
+                      <h2 className="mt-3 text-2xl font-black text-white">{product.name}</h2>
+                      <p className="mt-2 text-sm text-slate-300">{product.description}</p>
+                      {product.price > 0 && <p className="mt-3 text-sm font-semibold text-cyan-300">Mulai {formatCurrency(product.price)}</p>}
+                    </a>
+                  ))}
                   <div className="rounded-2xl border border-slate-700 bg-slate-950/80 p-4 sm:col-span-2">
                     <div className="flex items-center justify-between gap-3">
                       <div>
                         <p className="text-[10px] uppercase tracking-[0.22em] text-slate-400">Status</p>
-                        <p className="mt-2 text-lg font-bold text-emerald-300">System online</p>
+                        <p className="mt-2 text-lg font-bold text-emerald-300">Katalog online</p>
                       </div>
                       <span className="inline-flex h-3 w-3 rounded-full bg-emerald-400 shadow-[0_0_18px_rgba(52,211,153,0.9)]" />
                     </div>

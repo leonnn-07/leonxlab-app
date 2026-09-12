@@ -66,9 +66,7 @@ export function seedDefaultData() {
   for (const item of catalog) {
     const existingProduct = db.prepare('SELECT id FROM products WHERE slug = ?').get(item.slug);
     if (existingProduct) {
-      if (item.slug === 'donasix3') {
-        db.prepare("UPDATE products SET name = ?, category = ?, platform = ?, version = ?, price = ?, currency = 'IDR', status = 'published' WHERE slug = 'donasix3'").run(item.name, item.category, item.platform, item.version, item.price);
-      }
+      db.prepare("UPDATE products SET name = ?, description = ?, category = ?, platform = ?, version = ?, price = ?, currency = 'IDR', status = 'published', features = ?, updatedAt = ? WHERE slug = ?").run(item.name, item.description, item.category, item.platform, item.version, item.price, JSON.stringify(item.features), new Date().toISOString(), item.slug);
       continue;
     }
 

@@ -18,7 +18,8 @@
     "build:api": "tsc -p apps/api/tsconfig.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "db:seed": "tsx apps/api/src/scripts/seed.ts"
+    "db:seed": "tsx apps/api/src/scripts/seed.ts",
+    "license:seed-demo": "tsx apps/api/src/scripts/seed-demo-license.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.6",

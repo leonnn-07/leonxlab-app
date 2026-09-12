@@ -6,6 +6,7 @@ const botPort = Number(process.env.BOT_PORT || 4002);
 const webPort = Number(process.env.PORT || 5175);
 export default defineConfig({
     root: __dirname,
+    envDir: path.resolve(__dirname, '../..'),
     plugins: [react()],
     resolve: {
         alias: {
@@ -17,6 +18,10 @@ export default defineConfig({
         port: webPort,
         proxy: {
             '/api': {
+                target: `http://localhost:${apiPort}`,
+                changeOrigin: true,
+            },
+            '/uploads': {
                 target: `http://localhost:${apiPort}`,
                 changeOrigin: true,
             },

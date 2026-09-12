@@ -119,6 +119,12 @@ orderRoutes.post('/', (req, res) => {
   const dx3Suffix = randomBytes(8).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 13).toUpperCase();
   const dx3Code = `DX3${dx3Suffix}`;
   const isTrial = parsed.data.licenseType === 'trial';
+  if (isTrial && (!resolvedProduct || Number(resolvedProduct.testModeEnabled) !== 1)) {
+    return res.status(400).json({ error: 'Testing mode is disabled for this product' });
+  }
+  if (isTrial && parsed.data.total !== 1) {
+    return res.status(400).json({ error: 'Testing mode must use a total of Rp 1' });
+  }
   const openAmounts = new Set((db.prepare("SELECT paymentAmount FROM orders WHERE status = 'WAITING_PAYMENT'").all() as any[]).map((row) => Number(row.paymentAmount)));
   let uniqueSuffix = 100 + Math.floor(Math.random() * 900);
   while (openAmounts.has(parsed.data.total + uniqueSuffix)) uniqueSuffix = 100 + Math.floor(Math.random() * 900);

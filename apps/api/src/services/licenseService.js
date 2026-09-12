@@ -74,15 +74,15 @@ export class LicenseService {
     }
     getLicenseByReference(referenceCode) {
         const db = getDatabase();
-                return db.prepare('SELECT * FROM licenses WHERE UPPER(referenceCode) = UPPER(?)').get(referenceCode);
-        }
-        getLicenseByCompactCode(compactCode) {
-                const normalized = compactCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-                const db = getDatabase();
-                return db.prepare(`
-            SELECT * FROM licenses
-            WHERE REPLACE(UPPER(compactCode), '-', '') = ?
-        `).get(normalized);
+        return db.prepare('SELECT * FROM licenses WHERE UPPER(referenceCode) = UPPER(?)').get(referenceCode);
+    }
+    getLicenseByCompactCode(compactCode) {
+        const normalized = compactCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+        const db = getDatabase();
+        return db.prepare(`
+      SELECT * FROM licenses
+      WHERE REPLACE(UPPER(compactCode), '-', '') = ?
+    `).get(normalized);
     }
     listLicenses() {
         const db = getDatabase();

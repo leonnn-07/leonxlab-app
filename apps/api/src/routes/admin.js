@@ -9,7 +9,12 @@ adminRoutes.put('/payment-integration/internal', (req, res) => {
         return res.status(403).json({ ok: false, message: 'Internal payment configuration access denied' });
     }
     const body = req.body || {};
-    savePaymentSettings({ merchantId: typeof body.merchantId === 'string' ? body.merchantId : undefined, bearerToken: typeof body.bearerToken === 'string' ? body.bearerToken : undefined, refreshCookie: typeof body.refreshCookie === 'string' ? body.refreshCookie : undefined, browserId: typeof body.browserId === 'string' ? body.browserId : undefined });
+    savePaymentSettings({
+        merchantId: typeof body.merchantId === 'string' ? body.merchantId : undefined,
+        bearerToken: typeof body.bearerToken === 'string' ? body.bearerToken : undefined,
+        refreshCookie: typeof body.refreshCookie === 'string' ? body.refreshCookie : undefined,
+        browserId: typeof body.browserId === 'string' ? body.browserId : undefined,
+    });
     return res.json({ ok: true, message: 'Payment credentials updated securely.' });
 });
 adminRoutes.get('/payment-integration/internal', (req, res) => {
@@ -36,14 +41,26 @@ function requireAdmin(req, res, next) {
     }
 }
 adminRoutes.use(requireAdmin);
-adminRoutes.get('/payment-integration', (_req, res) => res.json({ ok: true, ...getPaymentIntegrationStatus() }));
+adminRoutes.get('/payment-integration', (_req, res) => {
+    return res.json({ ok: true, ...getPaymentIntegrationStatus() });
+});
 adminRoutes.put('/payment-integration', (req, res) => {
     const body = req.body || {};
-    if (body.merchantId !== undefined && typeof body.merchantId !== 'string') return res.status(400).json({ ok: false, message: 'merchantId invalid' });
-    if (body.bearerToken !== undefined && typeof body.bearerToken !== 'string') return res.status(400).json({ ok: false, message: 'bearerToken invalid' });
-    if (body.refreshCookie !== undefined && typeof body.refreshCookie !== 'string') return res.status(400).json({ ok: false, message: 'refreshCookie invalid' });
-    if (body.browserId !== undefined && typeof body.browserId !== 'string') return res.status(400).json({ ok: false, message: 'browserId invalid' });
-    savePaymentSettings({ merchantId: body.merchantId, bearerToken: body.bearerToken, refreshCookie: body.refreshCookie, browserId: body.browserId, amountScale: body.amountScale === undefined ? undefined : Number(body.amountScale) });
+    if (body.merchantId !== undefined && typeof body.merchantId !== 'string')
+        return res.status(400).json({ ok: false, message: 'merchantId invalid' });
+    if (body.bearerToken !== undefined && typeof body.bearerToken !== 'string')
+        return res.status(400).json({ ok: false, message: 'bearerToken invalid' });
+    if (body.refreshCookie !== undefined && typeof body.refreshCookie !== 'string')
+        return res.status(400).json({ ok: false, message: 'refreshCookie invalid' });
+    if (body.browserId !== undefined && typeof body.browserId !== 'string')
+        return res.status(400).json({ ok: false, message: 'browserId invalid' });
+    savePaymentSettings({
+        merchantId: body.merchantId,
+        bearerToken: body.bearerToken,
+        refreshCookie: body.refreshCookie,
+        browserId: body.browserId,
+        amountScale: body.amountScale === undefined ? undefined : Number(body.amountScale),
+    });
     return res.json({ ok: true, message: 'Payment integration updated. Tokens are stored server-side.' });
 });
 adminRoutes.get('/overview', (_req, res) => {

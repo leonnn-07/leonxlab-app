@@ -177,7 +177,6 @@ describe('admin auth guard', () => {
                     title: 'PENGGALANGAN DANA PEMBANGUNAN INDONESIA',
                     organizer: 'INDONESIA',
                     year: 2026,
-                    operatingDate: '2026-09',
                     licenseType: 'standard',
                     environment: 'production',
                     expiresAt: '2027-09-30T00:00:00.000Z',
@@ -189,7 +188,7 @@ describe('admin auth guard', () => {
             const payload = await response.json();
             expect(payload.license.title).toBe('PENGGALANGAN DANA PEMBANGUNAN INDONESIA');
             expect(payload.license.organizer).toBe('INDONESIA');
-            expect(payload.license.operatingDate).toBe('2026-09');
+            expect(payload.license.operatingDate).toBe(new Date().toISOString().slice(0, 10));
             expect(payload.license.referenceCode).toMatch(/^[A-Z0-9-]+$/);
         }
         finally {

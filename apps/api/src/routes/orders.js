@@ -58,11 +58,33 @@ orderRoutes.get('/', (_req, res) => {
     const db = getDatabase();
     return res.json(db.prepare('SELECT * FROM orders ORDER BY createdAt DESC').all());
 });
+orderRoutes.get('/:id', (req, res) => {
+    ensureColumns();
+    const db = getDatabase();
+    const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+    if (!order)
+        return res.status(404).json({ error: 'Order not found' });
+    return res.json(order);
+});
 orderRoutes.get('/by-phone/:phone', (req, res) => {
     ensureColumns();
-    const phone = String(req.params.phone).replace(/\D/g, '');
+    const raw = String(req.params.phone || '').replace(/\D/g, '');
+    const variants = new Set();
+    if (raw) {
+        variants.add(raw);
+        if (raw.startsWith('62'))
+            variants.add(raw.replace(/^62/, '0'));
+        if (raw.startsWith('0'))
+            variants.add(raw.replace(/^0/, '62'));
+    }
     const db = getDatabase();
-    return res.json(db.prepare('SELECT o.*, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE o.waNumber LIKE ? ORDER BY o.createdAt DESC').all(`%${phone}%`));
+    const clauses = Array.from(variants).map(() => 'o.waNumber LIKE ?').join(' OR ');
+    const params = Array.from(variants).map((value) => `%${value}%`);
+    if (!clauses || params.length === 0) {
+        return res.json([]);
+    }
+    const sql = `SELECT o.*, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE ${clauses} ORDER BY o.createdAt DESC`;
+    return res.json(db.prepare(sql).all(...params));
 });
 orderRoutes.post('/', (req, res) => {
     ensureColumns();
@@ -91,12 +113,13 @@ orderRoutes.post('/', (req, res) => {
     const isTrial = parsed.data.licenseType === 'trial';
     const openAmounts = new Set(db.prepare("SELECT paymentAmount FROM orders WHERE status = 'WAITING_PAYMENT'").all().map((row) => Number(row.paymentAmount)));
     let uniqueSuffix = 100 + Math.floor(Math.random() * 900);
-    while (openAmounts.has(parsed.data.total + uniqueSuffix)) uniqueSuffix = 100 + Math.floor(Math.random() * 900);
+    while (openAmounts.has(parsed.data.total + uniqueSuffix))
+        uniqueSuffix = 100 + Math.floor(Math.random() * 900);
     const paymentAmount = isTrial ? parsed.data.total : parsed.data.total + uniqueSuffix;
     const paymentMinutes = isTrial ? 5 : 10;
     const paymentExpiresAt = new Date(Date.now() + paymentMinutes * 60 * 1000).toISOString();
     const now = new Date().toISOString();
-    db.prepare(`INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, licenseExpiresAt, createdAt, updatedAt)
+    db.prepare(`INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, licenseExpiresAt, paymentAmount, paymentExpiresAt, createdAt, updatedAt)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(orderId, parsed.data.customerId, realProductId, parsed.data.status, parsed.data.total, parsed.data.currency, dx3Code, parsed.data.title || null, parsed.data.organizer || null, parsed.data.waNumber || null, parsed.data.year || null, parsed.data.licenseType || null, parsed.data.licenseExpiresAt || null, paymentAmount, paymentExpiresAt, now, now);
     return res.status(201).json({ ok: true, orderId, dx3Code, paymentAmount, paymentExpiresAt });
 });
@@ -136,6 +159,7 @@ orderRoutes.post('/:id/payment-proof', async (req, res) => {
     db.prepare(`UPDATE orders SET status = ?, proofUrl = ?, proofSubmittedAt = ?, updatedAt = ? WHERE id = ?`).run('PAYMENT_SUBMITTED', proofUrl, now, now, req.params.id);
     try {
         const botBaseUrl = process.env.BOT_API_BASE || 'http://127.0.0.1:4002';
+        const orderUrl = `${process.env.APP_URL || 'http://localhost:5175'}/orders/${order.id}`;
         await fetch(`${botBaseUrl}/bot/notify-new-payment`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -145,6 +169,7 @@ orderRoutes.post('/:id/payment-proof', async (req, res) => {
                 amount: Number(order.total || 0),
                 proofUrl: proofUrl.startsWith('/') ? `${process.env.APP_URL || 'http://localhost:3002'}${proofUrl}` : proofUrl,
                 productName: productName || order.title || order.id,
+                orderUrl,
             }),
         });
     }
@@ -163,7 +188,7 @@ orderRoutes.patch('/:id/wa', (req, res) => {
     db.prepare('UPDATE orders SET waNumber = ? WHERE id = ?').run(waNumber, req.params.id);
     return res.json({ ok: true });
 });
-// POST approve — generate license dari license-manager, baru kirim ke buyer
+// POST approve — generate license and expose it through the website order page
 orderRoutes.post('/:id/approve', async (req, res) => {
     const db = getDatabase();
     const requestedId = String(req.params.id || '').trim();

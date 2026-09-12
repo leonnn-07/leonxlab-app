@@ -14,6 +14,7 @@ type Product = {
   version: string;
   emoji: string;
   screenshots?: string[];
+  testModeEnabled?: boolean | number;
 };
 
 function rupiah(n: number) {
@@ -60,7 +61,6 @@ export function ProductDetailPage() {
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState('');
   const [organizer, setOrganizer] = useState('');
-  const [date, setDate] = useState('');
   const [licensePlan, setLicensePlan] = useState<'trial' | 'monthly' | 'yearly'>('monthly');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -102,6 +102,7 @@ export function ProductDetailPage() {
           version: json.version,
           emoji: '',
           screenshots,
+          testModeEnabled: Boolean(json.testModeEnabled),
         });
       } catch (loadError) {
         console.error(loadError);
@@ -114,11 +115,13 @@ export function ProductDetailPage() {
     loadProduct();
   }, [slug]);
 
-  const selectedPlan = licensePlan === 'trial'
+  const monthlyPrice = Math.max(1, Number(product?.price || 0));
+  const testModeEnabled = Boolean(product?.testModeEnabled);
+  const selectedPlan = licensePlan === 'trial' && testModeEnabled
     ? { label: 'Uji Pembayaran 5 Menit', days: 31, price: 1, trial: true }
     : licensePlan === 'monthly'
-      ? { label: '1 Bulan', days: 31, price: 500000, trial: false }
-      : { label: '1 Tahun', days: 360, price: 1000000, trial: false };
+      ? { label: '1 Bulan', days: 31, price: monthlyPrice, trial: false }
+      : { label: '1 Tahun', days: 360, price: monthlyPrice * 2, trial: false };
 
   const effectivePrice = selectedPlan.price;
   const paymentAmount = order?.paymentAmount || effectivePrice;
@@ -180,12 +183,8 @@ export function ProductDetailPage() {
 
   async function handleBuy() {
     setError('');
-    if (!title.trim() || !organizer.trim() || !date) {
+    if (!title.trim() || !organizer.trim()) {
       setError('Lengkapi semua field sebelum melanjutkan.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-      setError('Format tanggal harus YYYY-MM-DD, contoh: 2026-09-01');
       return;
     }
     setLoading(true);
@@ -219,9 +218,8 @@ export function ProductDetailPage() {
           licenseType: licensePlan,
           durationDays: selectedPlan.days,
           expiresAt,
-          operatingDate: date,
           waNumber: normalizeWA(phone.trim()),
-          year: Number(date.slice(0, 4)),
+          year: new Date().getFullYear(),
           licenseExpiresAt: expiresAt,
         }),
       });
@@ -388,25 +386,14 @@ export function ProductDetailPage() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-400 mb-1">Tanggal Pengoperasian</label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={e => setDate(e.target.value)}
-                  placeholder="Pilih tanggal pengoperasian"
-                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-4 py-3 text-slate-100 placeholder-slate-600 outline-none focus:border-cyan-500 transition"
-                />
-              </div>
-
-              <div>
                 <label className="block text-sm font-medium text-slate-400 mb-1">Pilih Lisensi</label>
                       <div className="grid gap-3 sm:grid-cols-3">
-                        {(['trial', 'monthly', 'yearly'] as const).map((plan) => {
+                        {(['monthly', 'yearly', ...(testModeEnabled ? ['trial' as const] : [])] as const).map((plan) => {
                           const planInfo = plan === 'trial'
                             ? { label: 'Uji Pembayaran 5 Menit', days: 'License 1 bulan', price: 1 }
                             : plan === 'monthly'
-                              ? { label: '1 Bulan', days: '31 hari', price: 500000 }
-                              : { label: '1 Tahun', days: '360 hari', price: 1000000 };
+                              ? { label: '1 Bulan', days: '31 hari', price: monthlyPrice }
+                              : { label: '1 Tahun', days: '360 hari', price: monthlyPrice * 2 };
                     const selected = licensePlan === plan;
 
                     return (

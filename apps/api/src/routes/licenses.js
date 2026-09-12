@@ -12,10 +12,10 @@ licenseRoutes.get('/lookup/:compactCode', (req, res) => {
 });
 licenseRoutes.get('/activate/:referenceCode', async (req, res) => {
     const ref = req.params.referenceCode;
-    const row = licenseService.getLicenseByReference(ref);
+    const row = licenseService.getLicenseByReference(ref) || licenseService.getLicenseByCompactCode(ref);
     if (!row)
         return res.status(404).json({ error: 'License reference not found' });
-    const result = await licenseService.activateLicense(ref);
+    const result = await licenseService.activateLicense(row.referenceCode);
     if (!result.ok || !result.payload)
         return res.status(400).json(result);
     const payload = {

@@ -33,18 +33,24 @@ authRoutes.post('/register', async (req, res) => {
     if (!parsed.success) {
         return res.status(400).json({ ok: false, message: 'Data registrasi tidak valid' });
     }
-    const result = await authService.register(parsed.data);
-    if (!result.ok) {
-        const status = result.message?.toLowerCase().includes('sudah terdaftar') ? 409 : 401;
-        return res.status(status).json(result);
+    try {
+        const result = await authService.register(parsed.data);
+        if (!result.ok) {
+            const status = result.message?.toLowerCase().includes('sudah terdaftar') ? 409 : 401;
+            return res.status(status).json(result);
+        }
+        res.cookie('leonxlab_token', result.token, {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            maxAge: 30 * 24 * 60 * 60 * 1000,
+        });
+        return res.json(result);
     }
-    res.cookie('leonxlab_token', result.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        maxAge: 30 * 24 * 60 * 60 * 1000,
-    });
-    return res.json(result);
+    catch (error) {
+        console.error('[auth] registration failed:', error);
+        return res.status(500).json({ ok: false, message: 'Registrasi gagal diproses.' });
+    }
 });
 authRoutes.post('/login', async (req, res) => {
     const parsed = LoginSchema.safeParse(req.body);

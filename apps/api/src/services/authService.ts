@@ -26,13 +26,12 @@ async function sendOtpViaWhatsApp(phone: string, otp: string) {
   const baseUrl = process.env.BOT_API_BASE_URL || process.env.BOT_BASE_URL || 'http://127.0.0.1:4002';
 
   try {
-    const jid = `${phone.replace(/\D/g, '')}@c.us`;
-    const response = await fetch(`${baseUrl}/bot/send`, {
+    const response = await fetch(`${baseUrl}/api/send-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        jid,
-        text: `Kode OTP LeonXLab Anda: ${otp}. Kode berlaku selama 5 menit.`,
+        phone,
+        otp,
       }),
     });
 

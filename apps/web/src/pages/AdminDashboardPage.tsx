@@ -100,12 +100,14 @@ export function AdminDashboardPage() {
   const [creating, setCreating] = React.useState(false);
   const [newProduct, setNewProduct] = React.useState({ name: '', description: '', category: 'Event Software', platform: 'Windows', version: '1.0.0', price: 0, screenshots: '' });
   const [productScreenshots, setProductScreenshots] = React.useState<Record<string, string>>({});
+  const [productPrices, setProductPrices] = React.useState<Record<string, string>>({});
+  const [productTestModes, setProductTestModes] = React.useState<Record<string, boolean>>({});
   const [authMode, setAuthMode] = React.useState<'login' | 'register'>('login');
   const [authForm, setAuthForm] = React.useState({ name: '', phone: '', otp: '' });
   const [authMessage, setAuthMessage] = React.useState('');
   const [otpSent, setOtpSent] = React.useState(false);
   const [editingLicense, setEditingLicense] = React.useState<LicenseRow | null>(null);
-  const [editForm, setEditForm] = React.useState({ title: '', organizer: '', year: '', operatingDate: '', expiresAt: '' });
+  const [editForm, setEditForm] = React.useState({ title: '', organizer: '', year: '', expiresAt: '' });
 
   const loadProducts = React.useCallback(async () => {
     try {
@@ -115,19 +117,21 @@ export function AdminDashboardPage() {
       const visible = data.filter((product: any) => product.slug === 'donasix3' && product.status !== 'archived');
       setProducts(visible);
       setProductScreenshots(Object.fromEntries(visible.map((product: any) => [product.id, Array.isArray(product.screenshots) ? product.screenshots.join('\n') : product.screenshots || ''])));
+      setProductPrices(Object.fromEntries(visible.map((product: any) => [product.id, String(product.price ?? 0)])));
+      setProductTestModes(Object.fromEntries(visible.map((product: any) => [product.id, Boolean(product.testModeEnabled)])));
     } catch (e) {
       console.error('Failed to load products', e);
     }
   }, []);
 
-  const saveProductScreenshots = async (productId: string) => {
+  const saveProductSettings = async (productId: string) => {
     const screenshots = (productScreenshots[productId] || '').split('\n').map((url) => url.trim()).filter(Boolean);
     const response = await fetch(`/api/products/${productId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ screenshots }),
+      body: JSON.stringify({ screenshots, price: Number(productPrices[productId] || 0), testModeEnabled: Boolean(productTestModes[productId]) }),
     });
-    if (!response.ok) alert('Failed to save screenshots');
+    if (!response.ok) alert('Failed to save product settings');
     else await loadProducts();
   };
 
@@ -272,7 +276,6 @@ export function AdminDashboardPage() {
     if (!issue.title || !issue.organizer) return alert('Event title dan organizer wajib diisi');
     issuingRef.current = true;
     try {
-      // operatingDate = hari ini
       const today = new Date().toISOString().split('T')[0];
       
       // expires = hari ini + durationMonths
@@ -339,7 +342,6 @@ export function AdminDashboardPage() {
       title: license.title || '',
       organizer: license.organizer || '',
       year: license.year ? String(license.year) : '',
-      operatingDate: license.operatingDate ? license.operatingDate.slice(0, 10) : '',
       expiresAt: license.expiresAt ? license.expiresAt.slice(0, 10) : '',
     });
   };
@@ -355,7 +357,6 @@ export function AdminDashboardPage() {
           title: editForm.title,
           organizer: editForm.organizer,
           year: Number(editForm.year),
-          operatingDate: editForm.operatingDate,
           expiresAt: editForm.expiresAt ? new Date(`${editForm.expiresAt}T23:59:59Z`).toISOString() : null,
         }),
       });
@@ -561,7 +562,7 @@ export function AdminDashboardPage() {
                       <div className="text-xs text-slate-400">{p.version} • {p.platform}</div>
                     </div>
                     <div className="text-right">
-                      <div className="font-mono text-sm">{p.price} {p.currency}</div>
+                      <div className="font-mono text-sm">{Number(p.price).toLocaleString('id-ID')} {p.currency}</div>
                     </div>
                   </div>
                     <textarea
@@ -570,7 +571,19 @@ export function AdminDashboardPage() {
                       placeholder="Screenshot URLs, one per line"
                       className="mt-3 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
                     />
-                    <button onClick={() => void saveProductScreenshots(p.id)} className="mt-2 rounded bg-cyan-600 px-3 py-1 text-xs text-white">Save screenshots</button>
+                    <label className="mt-3 block text-xs text-slate-400">Harga dasar bulanan (IDR)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={productPrices[p.id] || ''}
+                      onChange={(e) => setProductPrices((current) => ({ ...current, [p.id]: e.target.value }))}
+                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-200"
+                    />
+                    <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-cyan-600 px-3 py-1 text-xs text-white">Simpan harga & media</button>
+                    <label className="mt-3 flex items-center gap-2 text-sm text-slate-200">
+                      <input type="checkbox" checked={Boolean(productTestModes[p.id])} onChange={(e) => setProductTestModes((current) => ({ ...current, [p.id]: e.target.checked }))} />
+                      Aktifkan testing Rp 1
+                    </label>
                 </div>
               ))}
             </div>
@@ -612,7 +625,7 @@ export function AdminDashboardPage() {
                   <th className="py-3 pr-4">Type</th>
                   <th className="py-3 pr-4">Env</th>
                   <th className="py-3 pr-4">Status</th>
-                  <th className="py-3 pr-4">Operating Date</th>
+                  <th className="py-3 pr-4">Tanggal</th>
                   <th className="py-3 pr-4">Expiration</th>
                   <th className="py-3 pr-4">Action</th>
                 </tr>
@@ -663,7 +676,6 @@ export function AdminDashboardPage() {
                   <input aria-label="Title" value={editForm.title} onChange={(e) => setEditForm((s) => ({ ...s, title: e.target.value }))} placeholder="Title" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
                   <input aria-label="Wilayah" value={editForm.organizer} onChange={(e) => setEditForm((s) => ({ ...s, organizer: e.target.value }))} placeholder="Wilayah / Organizer" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
                   <input aria-label="Year" type="number" value={editForm.year} onChange={(e) => setEditForm((s) => ({ ...s, year: e.target.value }))} placeholder="Year" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
-                  <label className="text-xs text-slate-400">Operating date<input aria-label="Operating date" type="date" value={editForm.operatingDate} onChange={(e) => setEditForm((s) => ({ ...s, operatingDate: e.target.value }))} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200" /></label>
                   <label className="text-xs text-slate-400">Expired date<input aria-label="Expired date" type="date" value={editForm.expiresAt} onChange={(e) => setEditForm((s) => ({ ...s, expiresAt: e.target.value }))} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200" /></label>
                 </div>
                 <div className="mt-5 flex justify-end gap-2">

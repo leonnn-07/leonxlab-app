@@ -61,7 +61,7 @@ export function StorePage() {
                 <h2 className="mt-3 text-2xl font-semibold">{product.name}</h2>
                 <p className="mt-2 text-xs uppercase tracking-[0.12em] text-slate-500">{product.platform} • {product.version}</p>
                 <p className="mt-4 text-sm text-slate-300">{product.description}</p>
-                <p className="mt-2 text-sm font-semibold text-cyan-300">IDR 500.000 / bulan | IDR 1.000.000 / tahun</p>
+                <p className="mt-2 text-sm font-semibold text-cyan-300">Mulai {formatCurrency(Number(product.price || 0))} / bulan</p>
                 <div className="mt-6 flex items-center justify-between">
                   <span className="text-xl font-bold text-white">{formatCurrency(product.price)}</span>
                   <a href={`/products/${product.slug}`} className="rounded bg-cyan-500 px-3 py-2 text-sm font-semibold text-slate-950">View product</a>

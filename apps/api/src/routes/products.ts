@@ -40,6 +40,7 @@ productRoutes.post('/', (req, res) => {
     status: z.enum(['draft', 'published', 'archived']).default('published'),
     features: z.array(z.string()).default([]),
     screenshots: z.array(z.string().url()).default([]),
+    testModeEnabled: z.boolean().default(false),
   });
 
   const parsed = schema.safeParse(req.body);
@@ -52,8 +53,8 @@ productRoutes.post('/', (req, res) => {
   const slug = slugify(parsed.data.name);
 
   db.prepare(`
-    INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, createdAt, updatedAt)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, testModeEnabled, createdAt, updatedAt)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     productId,
     slug,
@@ -67,6 +68,7 @@ productRoutes.post('/', (req, res) => {
     parsed.data.status,
     JSON.stringify(parsed.data.features),
     JSON.stringify(parsed.data.screenshots),
+    parsed.data.testModeEnabled ? 1 : 0,
     new Date().toISOString(),
     new Date().toISOString(),
   );
@@ -75,10 +77,26 @@ productRoutes.post('/', (req, res) => {
 });
 
 productRoutes.patch('/:id', (req, res) => {
-  const parsed = z.object({ screenshots: z.array(z.string().url()) }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid screenshots' });
+  const parsed = z.object({
+    name: z.string().min(2).optional(),
+    description: z.string().min(10).optional(),
+    price: z.number().nonnegative().optional(),
+    status: z.enum(['draft', 'published', 'archived']).optional(),
+    features: z.array(z.string()).optional(),
+    screenshots: z.array(z.string().url()).optional(),
+    testModeEnabled: z.boolean().optional(),
+  }).safeParse(req.body);
+  if (!parsed.success || Object.keys(parsed.data).length === 0) return res.status(400).json({ error: 'Invalid product update' });
   const db = getDatabase();
-  const result = db.prepare("UPDATE products SET screenshots = ?, updatedAt = ? WHERE id = ?").run(JSON.stringify(parsed.data.screenshots), new Date().toISOString(), req.params.id);
+  const fields: string[] = [];
+  const values: unknown[] = [];
+  for (const [field, value] of Object.entries(parsed.data)) {
+    fields.push(`${field} = ?`);
+    values.push(['features', 'screenshots'].includes(field) ? JSON.stringify(value) : field === 'testModeEnabled' ? (value ? 1 : 0) : value);
+  }
+  fields.push('updatedAt = ?');
+  values.push(new Date().toISOString(), req.params.id);
+  const result = db.prepare(`UPDATE products SET ${fields.join(', ')} WHERE id = ?`).run(...values);
   if (!result.changes) return res.status(404).json({ error: 'Product not found' });
   return res.json({ ok: true });
 });
