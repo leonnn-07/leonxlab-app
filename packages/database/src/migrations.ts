@@ -196,6 +196,7 @@ export function runMigrations() {
   `);
 
   try { db.exec('ALTER TABLE products ADD COLUMN testModeEnabled INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { db.exec('ALTER TABLE customers ADD COLUMN phone TEXT'); } catch {}
 
   const indexesSql = `
     CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
