@@ -475,7 +475,7 @@ export function AdminDashboardPage() {
             <p className="text-sm text-slate-400">WhatsApp Bot Pairing</p>
             <div className="mt-4">
               {qr ? (
-                <img src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(qr)}`} alt="bot-qr" />
+                <img src={`/bot/qr.png?key=${encodeURIComponent(qr.slice(-12))}`} alt="WhatsApp bot pairing QR" />
               ) : (
                 <p className="text-sm text-slate-500">QR not available yet. Open bot service and scan from admin.</p>
               )}

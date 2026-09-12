@@ -1,6 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import qrcodeTerminal from 'qrcode-terminal';
+import QRCode from 'qrcode';
 import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
 import { join } from 'node:path';
@@ -85,6 +86,18 @@ async function connect() {
 app.get('/bot/health', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
 app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
 app.get('/bot/qr', (_req, res) => latestQr ? res.json({ qr: latestQr, ready }) : res.status(204).send());
+app.get('/bot/qr.png', async (_req, res) => {
+  if (!latestQr) return res.status(204).send();
+  try {
+    const image = await QRCode.toBuffer(latestQr, { type: 'png', width: 420, margin: 2 });
+    res.set('Content-Type', 'image/png');
+    res.set('Cache-Control', 'no-store');
+    return res.send(image);
+  } catch (error) {
+    console.error('Failed to render WhatsApp QR image:', error);
+    return res.status(500).json({ ok: false, message: 'Gagal membuat gambar QR' });
+  }
+});
 app.post('/bot/notify-new-payment', async (req, res) => {
   if (!ready || !ownerJid) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   const { orderId, customerName, amount, proofUrl, productName, orderUrl } = req.body || {};
