@@ -8,29 +8,33 @@ const OTP_TTL_MS = 5 * 60 * 1000;
 const OWNER_PHONE = '+6285921352007';
 const otpStore = new Map();
 const normalizePhone = (value) => {
-    const digits = String(value || '').replace(/\D/g, '');
+    const raw = String(value || '').trim();
+    const digits = raw.replace(/\D/g, '');
     if (!digits)
         return '';
+    if (raw.startsWith('+'))
+        return `+${digits}`;
     if (digits.startsWith('62'))
         return `+${digits}`;
     if (digits.startsWith('0'))
         return `+62${digits.slice(1)}`;
-    return `+62${digits}`;
+    if (digits.startsWith('8'))
+        return `+62${digits}`;
+    return `+${digits}`;
 };
 const isValidOtpTarget = (phone) => {
     const digits = normalizePhone(phone).replace(/\D/g, '');
-    return /^628\d{8,12}$/.test(digits);
+    return /^[1-9]\d{7,14}$/.test(digits);
 };
 async function sendOtpViaWhatsApp(phone, otp) {
     const baseUrl = process.env.BOT_API_BASE_URL || process.env.BOT_BASE_URL || 'http://127.0.0.1:4002';
     try {
-        const jid = `${phone.replace(/\D/g, '')}@c.us`;
-        const response = await fetch(`${baseUrl}/bot/send`, {
+        const response = await fetch(`${baseUrl}/api/send-otp`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                jid,
-                text: `Kode OTP LeonXLab Anda: ${otp}. Kode berlaku selama 5 menit.`,
+                phone,
+                otp,
             }),
         });
         const rawText = typeof response.text === 'function' ? await response.text().catch(() => '') : '';

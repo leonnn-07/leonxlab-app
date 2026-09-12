@@ -10,16 +10,19 @@ const OWNER_PHONE = '+6285921352007';
 const otpStore = new Map<string, { otp: string; expiresAt: number }>();
 
 const normalizePhone = (value: string) => {
-  const digits = String(value || '').replace(/\D/g, '');
+  const raw = String(value || '').trim();
+  const digits = raw.replace(/\D/g, '');
   if (!digits) return '';
+  if (raw.startsWith('+')) return `+${digits}`;
   if (digits.startsWith('62')) return `+${digits}`;
   if (digits.startsWith('0')) return `+62${digits.slice(1)}`;
-  return `+62${digits}`;
+  if (digits.startsWith('8')) return `+62${digits}`;
+  return `+${digits}`;
 };
 
 const isValidOtpTarget = (phone: string) => {
   const digits = normalizePhone(phone).replace(/\D/g, '');
-  return /^628\d{8,12}$/.test(digits);
+  return /^[1-9]\d{7,14}$/.test(digits);
 };
 
 async function sendOtpViaWhatsApp(phone: string, otp: string) {
