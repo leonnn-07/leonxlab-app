@@ -34,6 +34,8 @@ interface LicenseRow {
 
 export function AdminDashboardPage() {
   const [qr, setQr] = React.useState<string | null>(null);
+  const [pakasirInfo, setPakasirInfo] = React.useState<{ configured: boolean; slug: string | null; webhookSecretConfigured: boolean; webhookUrl: string } | null>(null);
+  const [gopayStatus, setGopayStatus] = React.useState<string>('');
   const [licenses, setLicenses] = React.useState<LicenseRow[]>([]);
   const [savingId, setSavingId] = React.useState<string | null>(null);
   const [overview, setOverview] = React.useState({
@@ -81,10 +83,10 @@ export function AdminDashboardPage() {
     let mounted = true;
     async function fetchQr() {
       try {
-        const res = await fetch('/bot/qr');
-        if (!res.ok) return;
+        const res = await fetch('/api/admin/bot/qr', { credentials: 'include' });
+        if (!res.ok || res.status === 204) { if (mounted) setQr(null); return; }
         const j = await res.json();
-        if (mounted) setQr(j.qr || null);
+        if (mounted) setQr(j.image || null);
       } catch (e) {
         console.error(e);
       }
@@ -93,6 +95,10 @@ export function AdminDashboardPage() {
     const t = setInterval(fetchQr, 3000);
     void loadOverview();
     void loadLicenses();
+    fetch('/api/admin/payment-integration', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (mounted && j) { setPakasirInfo(j.pakasir || null); setGopayStatus(j.status || ''); } })
+      .catch(() => undefined);
     return () => { mounted = false; clearInterval(t); };
   }, [loadLicenses, loadOverview]);
 
@@ -482,7 +488,7 @@ export function AdminDashboardPage() {
             <p className="text-sm text-slate-400">WhatsApp Bot Pairing</p>
             <div className="mt-4">
               {qr ? (
-                <img src={`/bot/qr.png?key=${encodeURIComponent(qr.slice(-12))}`} alt="WhatsApp bot pairing QR" />
+                <img src={qr} alt="WhatsApp bot pairing QR" className="rounded bg-white p-2" />
               ) : (
                 <p className="text-sm text-slate-500">QR not available yet. Open bot service and scan from admin.</p>
               )}
@@ -491,7 +497,15 @@ export function AdminDashboardPage() {
         </section>
 
         <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5">
-          <h2 className="text-xl font-semibold text-white">Automatic Payment Verification</h2>
+          {pakasirInfo && (
+            <div className="mb-6 rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm">
+              <h3 className="font-semibold text-white">Pakasir (pembayaran utama)</h3>
+              <p className="mt-2 text-slate-300">Status: {pakasirInfo.configured ? `aktif · project ${pakasirInfo.slug}` : 'belum dikonfigurasi (PAKASIR_SLUG / PAKASIR_API_KEY)'}</p>
+              <p className="text-slate-300">Webhook secret: {pakasirInfo.webhookSecretConfigured ? 'terpasang' : 'belum diisi'}</p>
+              <p className="mt-2 text-slate-400">Isi Webhook URL di dashboard Pakasir: <code className="select-all text-cyan-300">{pakasirInfo.webhookUrl}</code></p>
+            </div>
+          )}
+          <h2 className="text-xl font-semibold text-white">GoPay QRIS (cadangan){gopayStatus ? ` · ${gopayStatus}` : ''}</h2>
           <p className="mt-2 text-sm text-slate-400">Token disimpan hanya di server. Jangan tempel token aktif di chat atau commit ke repository.</p>
           <form onSubmit={savePaymentIntegration} className="mt-4 grid gap-3 md:grid-cols-2">
             <input value={paymentSettings.merchantId} onChange={(e) => setPaymentSettings((s) => ({ ...s, merchantId: e.target.value }))} placeholder="Merchant ID" className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />

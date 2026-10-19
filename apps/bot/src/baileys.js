@@ -14,6 +14,7 @@ const apiBase = process.env.API_BASE || 'http://127.0.0.1:3002';
 const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ownerJid = process.env.OWNER_JID || (ownerNumber ? `${ownerNumber}@s.whatsapp.net` : '');
 const ownerLid = String(process.env.OWNER_LID || '').trim();
+const internalSecret = process.env.INTERNAL_API_SECRET || '';
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
 let sock;
 let latestQr = '';
@@ -25,7 +26,7 @@ function isOwner(jid) {
 }
 
 async function apiRequest(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  const response = await fetch(`${apiBase}${path}`, { ...options, headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret, ...(options.headers || {}) } });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(`${body.error || body.message || 'API request failed'} [${response.status}]`);
   return body;
@@ -83,10 +84,24 @@ async function connect() {
   sock.ev.on('messages.upsert', async ({ messages }) => { for (const message of messages) await handleMessage(message); });
 }
 
+// Every route except health/status is internal: server.js does not proxy them, and they also
+// require the shared secret in case the port is ever exposed.
+function requireInternal(req, res, next) {
+  if (!internalSecret || req.get('x-internal-secret') !== internalSecret) return res.status(403).json({ ok: false, message: 'Forbidden' });
+  return next();
+}
+
+function toJid(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  const normalized = digits.startsWith('0') ? `62${digits.slice(1)}` : digits.startsWith('8') ? `62${digits}` : digits;
+  return `${normalized}@s.whatsapp.net`;
+}
+
 app.get('/bot/health', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
 app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
-app.get('/bot/qr', (_req, res) => latestQr ? res.json({ qr: latestQr, ready }) : res.status(204).send());
-app.get('/bot/qr.png', async (_req, res) => {
+app.get('/bot/qr', requireInternal, (_req, res) => latestQr ? res.json({ qr: latestQr, ready }) : res.status(204).send());
+app.get('/bot/qr.png', requireInternal, async (_req, res) => {
   if (!latestQr) return res.status(204).send();
   try {
     const image = await QRCode.toBuffer(latestQr, { type: 'png', width: 420, margin: 2 });
@@ -98,7 +113,7 @@ app.get('/bot/qr.png', async (_req, res) => {
     return res.status(500).json({ ok: false, message: 'Gagal membuat gambar QR' });
   }
 });
-app.post('/bot/notify-new-payment', async (req, res) => {
+app.post('/bot/notify-new-payment', requireInternal, async (req, res) => {
   if (!ready || !ownerJid) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   const { orderId, customerName, amount, proofUrl, productName, orderUrl } = req.body || {};
   try {
@@ -107,11 +122,41 @@ app.post('/bot/notify-new-payment', async (req, res) => {
     return res.json({ ok: true, sent: true, orderId });
   } catch (error) { return res.status(500).json({ ok: false, message: error.message }); }
 });
-app.post('/bot/send', async (req, res) => {
+app.post('/bot/send', requireInternal, async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   try { await sock.sendMessage(req.body.jid, { text: String(req.body.text || '') }); return res.json({ ok: true }); } catch (error) { return res.status(500).json({ ok: false, message: error.message }); }
 });
-app.post('/api/send-otp', async (req, res) => {
+app.post('/bot/notify-license', requireInternal, async (req, res) => {
+  if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
+  const { orderId, waNumber, customerName, productName, compactCode, expiresAt, amount, provider, orderUrl } = req.body || {};
+  const amountText = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(amount || 0));
+  const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tanpa batas';
+  const customerText = [
+    `✅ Pembayaran ${productName || 'DonasiX3'} diterima`,
+    `Acara: ${customerName || '-'}`,
+    '',
+    'Kode lisensi Anda:',
+    `*${compactCode}*`,
+    `Berlaku hingga: ${expiry}`,
+    '',
+    `Detail pesanan: ${orderUrl}`,
+    'Masukkan kode di DonasiX3 → Aktivasi Lisensi.',
+  ].join('
+');
+  const ownerText = `💰 Lunas via ${provider}: ${customerName || '-'} — ${amountText}
+Order: ${orderId}
+Lisensi: ${compactCode}`;
+  const results = {};
+  try {
+    const customerJid = toJid(waNumber);
+    if (customerJid) { await sock.sendMessage(customerJid, { text: customerText }); results.customer = true; }
+  } catch (error) { results.customer = false; console.error('[baileys] license message to customer failed:', error.message); }
+  try {
+    if (ownerJid) { await sock.sendMessage(ownerJid, { text: ownerText }); results.owner = true; }
+  } catch (error) { results.owner = false; console.error('[baileys] owner notification failed:', error.message); }
+  return res.json({ ok: true, ...results });
+});
+app.post('/api/send-otp', requireInternal, async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   const phone = String(req.body?.phone || '').replace(/\D/g, '');
   const otp = String(req.body?.otp || '').trim();

@@ -1,64 +1,62 @@
 import { Router } from 'express';
-import jwt from 'jsonwebtoken';
-import { getDatabase } from '@database/connection';
+import { timingSafeEqual } from 'node:crypto';
+import { getDb } from '@database/connection';
 import { config } from '../config.js';
+import { asyncRoute, requireAdmin } from '../middleware/auth.js';
 import { getPaymentIntegrationStatus, savePaymentSettings } from '../services/paymentPollingService.js';
+import { isPakasirConfigured } from '../services/pakasirService.js';
+import { getKeepAliveStatus, runKeepAlive } from '../services/keepAliveService.js';
+import { isFirebaseConfigured } from '../services/firebaseTokenService.js';
+import { isSupabaseStorageConfigured } from '../services/storageService.js';
+import { qrDataUrl } from '../services/qrService.js';
 
 export const adminRoutes = Router();
 
-adminRoutes.put('/payment-integration/internal', (req, res) => {
-  if (!config.paymentConfigSecret || req.headers['x-payment-config-secret'] !== config.paymentConfigSecret) {
+function hasPaymentConfigSecret(header: unknown) {
+  if (!config.paymentConfigSecret || typeof header !== 'string') return false;
+  const a = Buffer.from(header);
+  const b = Buffer.from(config.paymentConfigSecret);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+// Owner updates GoPay tokens over WhatsApp → bot → this endpoint (shared secret, not a session).
+adminRoutes.put('/payment-integration/internal', asyncRoute(async (req, res) => {
+  if (!hasPaymentConfigSecret(req.headers['x-payment-config-secret'])) {
     return res.status(403).json({ ok: false, message: 'Internal payment configuration access denied' });
   }
   const body = req.body || {};
-  savePaymentSettings({
+  await savePaymentSettings({
     merchantId: typeof body.merchantId === 'string' ? body.merchantId : undefined,
     bearerToken: typeof body.bearerToken === 'string' ? body.bearerToken : undefined,
     refreshCookie: typeof body.refreshCookie === 'string' ? body.refreshCookie : undefined,
     browserId: typeof body.browserId === 'string' ? body.browserId : undefined,
   });
   return res.json({ ok: true, message: 'Payment credentials updated securely.' });
-});
+}));
 
 adminRoutes.get('/payment-integration/internal', (req, res) => {
-  if (!config.paymentConfigSecret || req.headers['x-payment-config-secret'] !== config.paymentConfigSecret) {
+  if (!hasPaymentConfigSecret(req.headers['x-payment-config-secret'])) {
     return res.status(403).json({ ok: false, message: 'Internal payment configuration access denied' });
   }
   return res.json({ ok: true, ...getPaymentIntegrationStatus() });
 });
 
-function requireAdmin(req: any, res: any, next: any) {
-  const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
-
-  if (!token) {
-    return res.status(401).json({ ok: false, message: 'Authentication required' });
-  }
-
-  try {
-    const payload = jwt.verify(token, config.jwtSecret) as { role?: string };
-    if (payload.role !== 'admin' && payload.role !== 'owner') {
-      return res.status(403).json({ ok: false, message: 'Admin access required' });
-    }
-    req.user = payload;
-    return next();
-  } catch {
-    return res.status(401).json({ ok: false, message: 'Invalid or expired session' });
-  }
-}
-
 adminRoutes.use(requireAdmin);
 
 adminRoutes.get('/payment-integration', (_req, res) => {
-  return res.json({ ok: true, ...getPaymentIntegrationStatus() });
+  return res.json({
+    ok: true,
+    ...getPaymentIntegrationStatus(),
+    pakasir: { configured: isPakasirConfigured(), slug: config.pakasirSlug || null, webhookSecretConfigured: Boolean(config.pakasirWebhookSecret), webhookUrl: `${config.appUrl.replace(/\/$/, '')}/api/payments/pakasir/webhook` },
+  });
 });
 
-adminRoutes.put('/payment-integration', (req, res) => {
+adminRoutes.put('/payment-integration', asyncRoute(async (req, res) => {
   const body = req.body || {};
-  if (body.merchantId !== undefined && typeof body.merchantId !== 'string') return res.status(400).json({ ok: false, message: 'merchantId invalid' });
-  if (body.bearerToken !== undefined && typeof body.bearerToken !== 'string') return res.status(400).json({ ok: false, message: 'bearerToken invalid' });
-  if (body.refreshCookie !== undefined && typeof body.refreshCookie !== 'string') return res.status(400).json({ ok: false, message: 'refreshCookie invalid' });
-  if (body.browserId !== undefined && typeof body.browserId !== 'string') return res.status(400).json({ ok: false, message: 'browserId invalid' });
-  savePaymentSettings({
+  for (const key of ['merchantId', 'bearerToken', 'refreshCookie', 'browserId']) {
+    if (body[key] !== undefined && typeof body[key] !== 'string') return res.status(400).json({ ok: false, message: `${key} invalid` });
+  }
+  await savePaymentSettings({
     merchantId: body.merchantId,
     bearerToken: body.bearerToken,
     refreshCookie: body.refreshCookie,
@@ -66,26 +64,47 @@ adminRoutes.put('/payment-integration', (req, res) => {
     amountScale: body.amountScale === undefined ? undefined : Number(body.amountScale),
   });
   return res.json({ ok: true, message: 'Payment integration updated. Tokens are stored server-side.' });
-});
+}));
 
-adminRoutes.get('/overview', (_req, res) => {
-  const db = getDatabase();
-
-  const totals = {
-    customers: db.prepare('SELECT COUNT(*) AS count FROM customers').get() as { count: number },
-    orders: db.prepare('SELECT COUNT(*) AS count FROM orders').get() as { count: number },
-    products: db.prepare('SELECT COUNT(*) AS count FROM products').get() as { count: number },
-    activeLicenses: db.prepare('SELECT COUNT(*) AS count FROM licenses WHERE status = ?').get('active') as { count: number },
-    revokedLicenses: db.prepare('SELECT COUNT(*) AS count FROM licenses WHERE status = ?').get('revoked') as { count: number },
-    totalRevenue: db.prepare('SELECT COALESCE(SUM(total), 0) AS total FROM orders WHERE status = ?').get('PAID') as { total: number },
-  };
-
-  res.json({
-    totalCustomers: totals.customers.count,
-    totalOrders: totals.orders.count,
-    totalProducts: totals.products.count,
-    activeLicenses: totals.activeLicenses.count,
-    revokedLicenses: totals.revokedLicenses.count,
-    revenue: totals.totalRevenue.total,
+adminRoutes.get('/system', asyncRoute(async (_req, res) => {
+  const db = getDb();
+  return res.json({
+    ok: true,
+    database: db.dialect === 'postgres' ? 'supabase-postgres' : 'sqlite',
+    storage: isSupabaseStorageConfigured() ? 'supabase-storage' : 'local-disk',
+    realtime: isFirebaseConfigured() ? 'firebase' : 'not-configured',
+    pakasir: isPakasirConfigured(),
+    keepAlive: getKeepAliveStatus(),
   });
-});
+}));
+
+adminRoutes.post('/keepalive', asyncRoute(async (_req, res) => {
+  return res.json({ ok: true, ...(await runKeepAlive('admin-manual')) });
+}));
+
+/** WhatsApp pairing QR — admin only (whoever scans it controls the bot number). */
+adminRoutes.get('/bot/qr', asyncRoute(async (_req, res) => {
+  try {
+    const response = await fetch(`${config.botBaseUrl}/bot/qr`, { headers: { 'X-Internal-Secret': config.internalApiSecret }, signal: AbortSignal.timeout(5000) });
+    if (response.status === 204) return res.status(204).end();
+    const body = await response.json() as { qr?: string; ready?: boolean };
+    return res.status(response.status).json({ ...body, image: body.qr ? await qrDataUrl(body.qr) : null });
+  } catch {
+    return res.status(503).json({ ok: false, message: 'Bot tidak merespons' });
+  }
+}));
+
+adminRoutes.get('/overview', asyncRoute(async (_req, res) => {
+  const db = getDb();
+  const count = async (sql: string, params: unknown[] = []) => Number((await db.get<{ count: number }>(sql, params))?.count || 0);
+  const revenue = await db.get<{ total: number }>("SELECT COALESCE(SUM(total), 0) AS total FROM orders WHERE status = 'PAID'");
+  res.json({
+    totalCustomers: await count('SELECT COUNT(*) AS count FROM customers'),
+    totalOrders: await count('SELECT COUNT(*) AS count FROM orders'),
+    totalProducts: await count('SELECT COUNT(*) AS count FROM products'),
+    activeLicenses: await count("SELECT COUNT(*) AS count FROM licenses WHERE status = 'active'"),
+    revokedLicenses: await count("SELECT COUNT(*) AS count FROM licenses WHERE status = 'revoked'"),
+    pendingPayments: await count("SELECT COUNT(*) AS count FROM orders WHERE status IN ('WAITING_PAYMENT', 'PAYMENT_SUBMITTED')"),
+    revenue: Number(revenue?.total || 0),
+  });
+}));

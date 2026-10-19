@@ -10,9 +10,6 @@ export default {
     path.join(__dirname, "./index.html"),
     path.join(__dirname, "./src/**/*.{js,ts,jsx,tsx}"),
   ],
-  safelist: [
-    { pattern: /.*/ }	
-  ],
   theme: {
     extend: {
       fontFamily: {
