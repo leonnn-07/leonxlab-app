@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import httpProxy from 'http-proxy';
 
@@ -10,7 +11,11 @@ const publicPort = Number(process.env.PORT || 5000);
 const apiPort = Number(process.env.INTERNAL_API_PORT || 3002);
 const botPort = Number(process.env.INTERNAL_BOT_PORT || 4002);
 const webRoot = path.join(rootDir, 'apps', 'web', 'dist');
-const proxy = httpProxy.createProxyServer({ changeOrigin: true });
+const proxy = httpProxy.createProxyServer({ changeOrigin: true, xfwd: true });
+// Shared by the API and the bot for internal-only calls (bot approvals, license notifications).
+const internalApiSecret = process.env.INTERNAL_API_SECRET || randomBytes(32).toString('hex');
+// Only these bot routes are reachable from the internet; everything else is internal.
+const PUBLIC_BOT_ROUTES = new Set(['/bot/health', '/bot/status']);
 const children = [];
 let shuttingDown = false;
 
@@ -28,11 +33,14 @@ function startChild(name, command, args, env) {
 
 startChild('api', process.execPath, [path.join(rootDir, 'node_modules', 'tsx', 'dist', 'cli.mjs'), 'apps/api/src/index.ts'], {
   PORT: String(apiPort),
+  INTERNAL_API_SECRET: internalApiSecret,
   BOT_API_BASE_URL: `http://127.0.0.1:${botPort}`,
+  BOT_API_BASE: `http://127.0.0.1:${botPort}`,
   APP_URL: process.env.APP_URL || (process.env.NODE_ENV === 'production' ? 'https://leonxlab.app' : `http://localhost:${publicPort}`),
 });
 startChild('bot', process.execPath, [path.join(rootDir, 'apps', 'bot', 'src', 'baileys.js')], {
   PORT: String(botPort),
+  INTERNAL_API_SECRET: internalApiSecret,
   API_BASE: `http://127.0.0.1:${apiPort}`,
   BOT_API_BASE: `http://127.0.0.1:${botPort}`,
 });
@@ -50,6 +58,9 @@ app.get('/health', async (_req, res) => {
   return res.status(apiReady ? 200 : 503).json({ ok: apiReady, service: 'leonxlab-app', apiReady });
 });
 app.use((req, res, next) => {
+  if (req.url.startsWith('/bot/') && !PUBLIC_BOT_ROUTES.has(req.path)) {
+    return res.status(404).json({ error: 'Not found' });
+  }
   if (req.url.startsWith('/api/') || req.url.startsWith('/uploads/') || req.url.startsWith('/bot/')) {
     const targetPort = req.url.startsWith('/bot/') ? botPort : apiPort;
     proxy.web(req, res, { target: `http://127.0.0.1:${targetPort}` }, (error) => {
