@@ -1,5 +1,12 @@
-import { getDatabase } from '@database/connection';
+import { getDb } from '@database/connection';
 import { config } from '../config.js';
+import { orderService } from './orderService.js';
+
+/**
+ * GoPay merchant transaction polling — the backup payment path. Orders paid by static QRIS are
+ * matched on their unique amount. Also hosts the shared background schedule (Pakasir reconcile,
+ * order expiry).
+ */
 
 type PaymentSettings = {
   merchantId: string;
@@ -16,49 +23,29 @@ type PaymentTransaction = {
 };
 
 let pollTimer: NodeJS.Timeout | null = null;
-let healthTimer: NodeJS.Timeout | null = null;
+let reconcileTimer: NodeJS.Timeout | null = null;
 let polling = false;
+let reconciling = false;
 let lastHealthCheck = 0;
+let lastHealthAttempt = 0;
 let integrationStatus: 'disabled' | 'ok' | 'unauthorized' | 'error' = 'disabled';
 let lastError = '';
-let lastHealthAttempt = 0;
 
-function ensureColumns() {
-  const db = getDatabase();
-  const columns = [
-    ['paymentAmount', 'REAL'],
-    ['paymentExpiresAt', 'TEXT'],
-    ['paymentMatchedAt', 'TEXT'],
-    ['paymentTransactionId', 'TEXT'],
-  ] as const;
-  for (const [column, definition] of columns) {
-    try { db.exec(`ALTER TABLE orders ADD COLUMN ${column} ${definition}`); } catch { /* already exists */ }
-  }
-}
-
-function readSettings(): PaymentSettings | null {
-  const db = getDatabase();
-  const row = db.prepare('SELECT * FROM payment_integration_settings WHERE id = 1').get() as any;
+async function readSettings(): Promise<PaymentSettings | null> {
+  const row = await getDb().get('SELECT * FROM payment_integration_settings WHERE id = 1');
   const merchantId = row?.merchantId || config.paymentMerchantId;
   const bearerToken = row?.bearerToken || config.paymentBearerToken;
   const refreshCookie = row?.refreshCookie || config.paymentRefreshCookie;
   const browserId = row?.browserId || config.paymentBrowserId;
   if (!merchantId || !bearerToken || !refreshCookie) return null;
-  return {
-    merchantId,
-    bearerToken,
-    refreshCookie,
-    browserId,
-    amountScale: Number(row?.amountScale || config.paymentAmountScale || 100),
-  };
+  return { merchantId, bearerToken, refreshCookie, browserId, amountScale: Number(row?.amountScale || config.paymentAmountScale || 100) };
 }
 
 function transactionRows(body: any): PaymentTransaction[] {
   if (Array.isArray(body)) return body;
-  if (Array.isArray(body?.transaction_history)) return body.transaction_history;
-  if (Array.isArray(body?.transactions)) return body.transactions;
-  if (Array.isArray(body?.data?.transaction_history)) return body.data.transaction_history;
-  if (Array.isArray(body?.data?.transactions)) return body.data.transactions;
+  for (const candidate of [body?.transaction_history, body?.transactions, body?.data?.transaction_history, body?.data?.transactions]) {
+    if (Array.isArray(candidate)) return candidate;
+  }
   return [];
 }
 
@@ -75,6 +62,7 @@ async function fetchTransactions(settings: PaymentSettings) {
     merchant_ids: settings.merchantId,
   });
   const response = await fetch(`${config.paymentTransactionsUrl}?${params}`, {
+    signal: AbortSignal.timeout(15_000),
     headers: {
       Accept: 'application/json',
       'Authentication-Type': 'go-id',
@@ -91,106 +79,98 @@ async function fetchTransactions(settings: PaymentSettings) {
   return transactionRows(await response.json());
 }
 
-async function approveOrder(orderId: string) {
-  const response = await fetch(`http://127.0.0.1:${config.port}/api/orders/${encodeURIComponent(orderId)}/approve`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: '{}',
-  });
-  if (!response.ok) throw new Error(`Automatic approval failed with HTTP ${response.status}`);
-}
-
-async function pollPendingOrders() {
+async function pollGopayOrders() {
   if (polling) return;
-  const settings = readSettings();
-  if (!settings) {
-    integrationStatus = 'disabled';
-    return;
-  }
-  ensureColumns();
-  const db = getDatabase();
-  const now = new Date().toISOString();
-  db.prepare("UPDATE orders SET status = 'EXPIRED', updatedAt = ? WHERE status = 'WAITING_PAYMENT' AND paymentExpiresAt IS NOT NULL AND paymentExpiresAt <= ?").run(now, now);
-  const orders = db.prepare("SELECT id, paymentAmount, paymentExpiresAt FROM orders WHERE status = 'WAITING_PAYMENT' AND paymentAmount IS NOT NULL AND (paymentExpiresAt IS NULL OR paymentExpiresAt > ?)").all(now) as any[];
-  if (!orders.length) return;
-
   polling = true;
   try {
-    const transactions = await fetchTransactions(settings);
-    const pendingAmounts = new Map<number, any[]>();
-    for (const order of orders) {
-      const expected = Math.round(Number(order.paymentAmount) * settings.amountScale);
-      const matches = transactions.filter((transaction) =>
-        ['SETTLEMENT', 'CAPTURE'].includes(String(transaction.action_status || '').toUpperCase()) &&
-        Number(transaction.amount) === expected,
-      );
-      if (matches.length) pendingAmounts.set(expected, matches);
+    const settings = await readSettings();
+    if (!settings) {
+      integrationStatus = 'disabled';
+      return;
     }
-
-    for (const order of orders) {
-      const expected = Math.round(Number(order.paymentAmount) * settings.amountScale);
-      const match = pendingAmounts.get(expected)?.[0];
+    const db = getDb();
+    const now = new Date().toISOString();
+    const pending = await db.all(
+      "SELECT * FROM payments WHERE provider = 'gopay' AND status = 'PENDING' AND (expiresAt IS NULL OR expiresAt > ?)",
+      [now],
+    );
+    if (Date.now() - lastHealthAttempt < config.paymentHealthIntervalMs && !pending.length) return;
+    lastHealthAttempt = Date.now();
+    const transactions = await fetchTransactions(settings);
+    lastHealthCheck = Date.now();
+    lastError = '';
+    for (const payment of pending) {
+      const expected = Math.round(Number(payment.amount) * settings.amountScale);
+      const match = transactions.find((t) =>
+        ['SETTLEMENT', 'CAPTURE'].includes(String(t.action_status || '').toUpperCase()) && Number(t.amount) === expected);
       if (!match) continue;
       const transactionId = String(match.id || '');
-      const duplicate = transactionId && db.prepare('SELECT id FROM orders WHERE paymentTransactionId = ?').get(transactionId);
-      if (duplicate) continue;
-      db.prepare('UPDATE orders SET paymentMatchedAt = ?, paymentTransactionId = ?, updatedAt = ? WHERE id = ?')
-        .run(new Date().toISOString(), transactionId || null, new Date().toISOString(), order.id);
-      await approveOrder(order.id);
+      if (transactionId) {
+        const used = await db.get("SELECT id FROM orders WHERE paymentTransactionId = ? AND paymentProvider = 'gopay'", [transactionId]);
+        if (used) continue;
+      }
+      await db.run("UPDATE payments SET status = 'PAID', paidAt = ?, metadata = ?, updatedAt = ? WHERE id = ?",
+        [now, JSON.stringify({ gopayTransactionId: transactionId || null }), now, payment.id]);
+      await orderService.markPaidAndIssue(payment.orderId, { provider: 'gopay', providerRef: payment.providerRef, actor: 'gopay-poller' });
+      if (transactionId) await db.run('UPDATE orders SET paymentTransactionId = ? WHERE id = ?', [transactionId, payment.orderId]);
     }
   } catch (error) {
     lastError = error instanceof Error ? error.message : String(error);
     if (integrationStatus !== 'unauthorized') integrationStatus = 'error';
-    console.error('[payment-poller]', lastError);
+    console.error('[gopay-poller]', lastError);
   } finally {
     polling = false;
   }
 }
 
-async function healthCheck() {
-  lastHealthAttempt = Date.now();
-  const settings = readSettings();
-  if (!settings) {
-    integrationStatus = 'disabled';
-    return;
-  }
+async function reconcileCycle() {
+  if (reconciling) return;
+  reconciling = true;
   try {
-    await fetchTransactions(settings);
-    lastHealthCheck = Date.now();
-    lastError = '';
+    await orderService.reconcilePakasir();
+    await orderService.expireStaleOrders();
   } catch (error) {
-    lastError = error instanceof Error ? error.message : String(error);
-    console.error('[payment-health]', lastError);
+    console.error('[payments] reconcile cycle failed:', error instanceof Error ? error.message : error);
+  } finally {
+    reconciling = false;
   }
 }
 
 export function startPaymentPolling() {
   if (pollTimer) return;
-  ensureColumns();
-  void pollPendingOrders();
-  pollTimer = setInterval(() => void pollPendingOrders(), config.paymentPollIntervalMs);
-  healthTimer = setInterval(() => {
-    if (Date.now() - lastHealthAttempt >= config.paymentHealthIntervalMs) void healthCheck();
-  }, 15_000);
+  pollTimer = setInterval(() => void pollGopayOrders(), config.paymentPollIntervalMs);
+  reconcileTimer = setInterval(() => void reconcileCycle(), config.pakasirReconcileIntervalMs);
+  pollTimer.unref();
+  reconcileTimer.unref();
+  void reconcileCycle();
+}
+
+export function stopPaymentPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  if (reconcileTimer) clearInterval(reconcileTimer);
+  pollTimer = null;
+  reconcileTimer = null;
 }
 
 export function getPaymentIntegrationStatus() {
   return { status: integrationStatus, lastHealthCheck, lastError, polling: Boolean(polling) };
 }
 
-export function savePaymentSettings(input: Partial<PaymentSettings>) {
-  const db = getDatabase();
-  const current = readSettings() || {
+export async function savePaymentSettings(input: Partial<PaymentSettings>) {
+  const current = (await readSettings()) || {
     merchantId: '', bearerToken: '', refreshCookie: '', browserId: '', amountScale: config.paymentAmountScale || 100,
   };
   const next = {
     ...current,
     ...Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)),
   } as PaymentSettings;
-  db.prepare(`INSERT INTO payment_integration_settings (id, merchantId, bearerToken, refreshCookie, browserId, amountScale, updatedAt)
-    VALUES (1, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET merchantId=excluded.merchantId, bearerToken=excluded.bearerToken, refreshCookie=excluded.refreshCookie, browserId=excluded.browserId, amountScale=excluded.amountScale, updatedAt=excluded.updatedAt`)
-    .run(next.merchantId, next.bearerToken, next.refreshCookie, next.browserId, next.amountScale, new Date().toISOString());
+  await getDb().run(
+    `INSERT INTO payment_integration_settings (id, merchantId, bearerToken, refreshCookie, browserId, amountScale, updatedAt)
+     VALUES (1, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET merchantId = excluded.merchantId, bearerToken = excluded.bearerToken, refreshCookie = excluded.refreshCookie,
+       browserId = excluded.browserId, amountScale = excluded.amountScale, updatedAt = excluded.updatedAt`,
+    [next.merchantId, next.bearerToken, next.refreshCookie, next.browserId, next.amountScale, new Date().toISOString()],
+  );
   integrationStatus = 'disabled';
   lastError = '';
 }
