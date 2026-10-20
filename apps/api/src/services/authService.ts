@@ -1,13 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
-import { getDatabase } from '@database/connection';
+import { getDb } from '@database/connection';
 import { config } from '../config.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OWNER_PHONE = '+6285921352007';
-const otpStore = new Map<string, { otp: string; expiresAt: number }>();
+const otpStore = new Map<string, { otp: string; expiresAt: number; attempts: number }>();
+const MAX_OTP_ATTEMPTS = 5;
 
 const normalizePhone = (value: string) => {
   const raw = String(value || '').trim();
@@ -31,7 +32,7 @@ async function sendOtpViaWhatsApp(phone: string, otp: string) {
   try {
     const response = await fetch(`${baseUrl}/api/send-otp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': config.internalApiSecret },
       body: JSON.stringify({
         phone,
         otp,
@@ -91,24 +92,23 @@ const LoginSchema = z.object({
   otp: z.string().length(6),
 });
 
-function ensureUserPhoneColumn() {
-  const db = getDatabase();
-  const cols = db.pragma('table_info(users)') as { name: string }[];
-  if (!cols.some((column) => column.name === 'phone')) {
-    db.exec('ALTER TABLE users ADD COLUMN phone TEXT');
-  }
-
-  try {
-    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone)');
-  } catch {
-    // SQLite allows duplicate null values in a unique index, which is acceptable for the OTP flow.
-  }
+function issueOtp(phone: string) {
+  const otp = String(randomInt(100000, 1000000));
+  otpStore.set(phone, { otp, expiresAt: Date.now() + OTP_TTL_MS, attempts: 0 });
+  return otp;
 }
 
-function issueOtp(phone: string) {
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
-  otpStore.set(phone, { otp, expiresAt: Date.now() + OTP_TTL_MS });
-  return otp;
+/** Checks an OTP; the code is burned after too many wrong guesses so it cannot be brute-forced. */
+function checkOtp(phone: string, otp: string) {
+  const entry = otpStore.get(phone);
+  if (!entry || Date.now() >= entry.expiresAt) {
+    otpStore.delete(phone);
+    return false;
+  }
+  if (entry.otp === otp) return true;
+  entry.attempts += 1;
+  if (entry.attempts >= MAX_OTP_ATTEMPTS) otpStore.delete(phone);
+  return false;
 }
 
 const isDevOtpVisible = () => {
@@ -148,18 +148,14 @@ export const authService = {
       return { ok: false, message: 'Data registrasi tidak valid' };
     }
 
-    ensureUserPhoneColumn();
     const phone = normalizePhone(parsed.data.phone);
-    const otpEntry = otpStore.get(phone);
-    const validOtp = otpEntry && otpEntry.otp === parsed.data.otp && Date.now() < otpEntry.expiresAt;
-
-    if (!validOtp) {
+    if (!checkOtp(phone, parsed.data.otp)) {
       return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
     }
 
-    const db = getDatabase();
+    const db = getDb();
     const email = `${phone.replace(/\D/g, '')}@leonxlab.app`;
-    const existing = db.prepare('SELECT * FROM users WHERE phone = ? OR email = ?').get(phone, email) as any;
+    const existing = await db.get('SELECT * FROM users WHERE phone = ? OR email = ?', [phone, email]);
 
     if (existing) {
       otpStore.delete(phone);
@@ -169,10 +165,11 @@ export const authService = {
     const role = phone === OWNER_PHONE ? 'owner' : 'user';
     const userId = randomUUID();
     const passwordHash = await bcrypt.hash(parsed.data.otp, 10);
-    db.prepare(`
-      INSERT INTO users (id, email, phone, passwordHash, role, name, createdAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(userId, email, phone, passwordHash, role, parsed.data.name, new Date().toISOString());
+    await db.run(
+      'INSERT INTO users (id, email, phone, passwordHash, role, name, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, email, phone, passwordHash, role, parsed.data.name, new Date().toISOString()],
+    );
+    otpStore.delete(phone);
 
     const token = jwt.sign({ sub: userId, role, phone }, config.jwtSecret, { expiresIn: '30d' });
     return {
@@ -189,17 +186,13 @@ export const authService = {
       return { ok: false, message: 'Phone + OTP login required' };
     }
 
-    ensureUserPhoneColumn();
     const phone = normalizePhone(parsed.data.phone);
-    const otpEntry = otpStore.get(phone);
-    const validOtp = otpEntry && otpEntry.otp === parsed.data.otp && Date.now() < otpEntry.expiresAt;
-
-    if (!validOtp) {
+    if (!checkOtp(phone, parsed.data.otp)) {
       return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
     }
 
-    const db = getDatabase();
-    const user = db.prepare('SELECT * FROM users WHERE phone = ?').get(phone) as any;
+    const db = getDb();
+    const user = await db.get('SELECT * FROM users WHERE phone = ?', [phone]);
     if (!user) return { ok: false, message: 'Akun belum terdaftar' };
 
     otpStore.delete(phone);

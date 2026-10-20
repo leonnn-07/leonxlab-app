@@ -1,301 +1,127 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { randomUUID, randomBytes } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { getDatabase } from '@database/connection';
-import { licenseService } from '../services/licenseService.js';
+import rateLimit from 'express-rate-limit';
+import { randomUUID } from 'node:crypto';
+import { getDb } from '@database/connection';
+import { asyncRoute, requireAdmin, requireAdminOrInternal, requireUser } from '../middleware/auth.js';
+import { orderService } from '../services/orderService.js';
+import { resolveProof, saveProofImage } from '../services/storageService.js';
+import { notifyOwnerPaymentProof } from '../services/notifyService.js';
 
 export const orderRoutes = Router();
 
-// Helper: hitung expiresAt dari productId
-function calcExpiresAt(productId: string): string | null {
-  const now = new Date();
-  if (productId.includes('monthly')) {
-    now.setMonth(now.getMonth() + 1);
-    return now.toISOString();
-  }
-  if (productId.includes('yearly')) {
-    now.setFullYear(now.getFullYear() + 1);
-    return now.toISOString();
-  }
-  return null; // lifetime
-}
+const checkoutLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 15, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'Terlalu banyak order dibuat. Coba lagi nanti.' } });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Helper: resolve productId slug → UUID di DB
-function resolveProductId(productId: string): { id: string; slug: string; name: string; testModeEnabled: number } | null {
-  const db = getDatabase();
-  let product = db.prepare('SELECT id, slug, name, testModeEnabled FROM products WHERE id = ?').get(productId) as any;
-  if (product) return product;
-  const allProducts = db.prepare('SELECT id, slug, name, testModeEnabled FROM products').all() as any[];
-  const baseSlug = productId.replace(/-trial$|-monthly$|-yearly$|-lifetime$/, '');
-  return allProducts.find((p: any) => p.slug === productId || p.slug === baseSlug) || null;
-}
+// ── Customer checkout ──────────────────────────────────────────────────────────
 
-// Pastikan kolom opsional ada (migrasi aman)
-function ensureColumns() {
-  const db = getDatabase();
-  const extras = [
-    `ALTER TABLE orders ADD COLUMN dx3Code TEXT`,
-    `ALTER TABLE orders ADD COLUMN waNumber TEXT`,
-    `ALTER TABLE orders ADD COLUMN title TEXT`,
-    `ALTER TABLE orders ADD COLUMN organizer TEXT`,
-    `ALTER TABLE orders ADD COLUMN proofUrl TEXT`,
-    `ALTER TABLE orders ADD COLUMN proofSubmittedAt TEXT`,
-    `ALTER TABLE orders ADD COLUMN year INTEGER`,
-    `ALTER TABLE orders ADD COLUMN licenseCode TEXT`,
-    `ALTER TABLE orders ADD COLUMN licenseType TEXT`,
-    `ALTER TABLE orders ADD COLUMN licenseExpiresAt TEXT`,
-    `ALTER TABLE orders ADD COLUMN paymentAmount REAL`,
-    `ALTER TABLE orders ADD COLUMN paymentExpiresAt TEXT`,
-    `ALTER TABLE orders ADD COLUMN paymentMatchedAt TEXT`,
-    `ALTER TABLE orders ADD COLUMN paymentTransactionId TEXT`,
-  ];
-  for (const sql of extras) {
-    try { db.exec(sql); } catch { /* already exists */ }
-  }
-}
+orderRoutes.post('/checkout', checkoutLimiter, asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    productSlug: z.string().min(2).max(80),
+    plan: z.enum(['monthly', 'yearly', 'trial']),
+    title: z.string().trim().min(2).max(160),
+    organizer: z.string().trim().min(2).max(160),
+    waNumber: z.string().min(8).max(20),
+    customerName: z.string().trim().max(120).optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'Lengkapi semua data pesanan dengan benar' });
+  const result = await orderService.checkout(parsed.data);
+  if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error });
+  return res.status(201).json(result);
+}));
 
-orderRoutes.get('/', (_req, res) => {
-  const db = getDatabase();
-  return res.json(db.prepare('SELECT * FROM orders ORDER BY createdAt DESC').all());
-});
+orderRoutes.get('/mine', requireUser, asyncRoute(async (req, res) => {
+  const phone = String((req as any).user?.phone || '').replace(/\D/g, '');
+  if (!phone) return res.json([]);
+  const local = phone.startsWith('62') ? `0${phone.slice(2)}` : phone;
+  const rows = await getDb().all(
+    `SELECT o.id, o.status, o.title, o.organizer, o.total, o.currency, o.licenseCode, o.licenseExpiresAt, o.createdAt, o.paidAt, p.name AS productName
+     FROM orders o LEFT JOIN products p ON p.id = o.productId
+     WHERE o.waNumber = ? OR o.waNumber = ? ORDER BY o.createdAt DESC LIMIT 100`,
+    [phone, local],
+  );
+  return res.json(rows);
+}));
 
-orderRoutes.get('/:id', (req, res) => {
-  ensureColumns();
-  const db = getDatabase();
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id) as any;
+orderRoutes.get('/:id', asyncRoute(async (req, res) => {
+  if (!UUID.test(String(req.params.id))) return res.status(404).json({ error: 'Order not found' });
+  const order = await orderService.publicOrder(String(req.params.id));
   if (!order) return res.status(404).json({ error: 'Order not found' });
   return res.json(order);
-});
+}));
 
-orderRoutes.get('/by-phone/:phone', (req, res) => {
-  ensureColumns();
-  const raw = String(req.params.phone || '').replace(/\D/g, '');
-  const variants = new Set<string>();
-  if (raw) {
-    variants.add(raw);
-    if (raw.startsWith('62')) variants.add(raw.replace(/^62/, '0'));
-    if (raw.startsWith('0')) variants.add(raw.replace(/^0/, '62'));
-  }
+orderRoutes.post('/:id/payment/fallback', asyncRoute(async (req, res) => {
+  if (!UUID.test(String(req.params.id))) return res.status(404).json({ ok: false, error: 'Order tidak ditemukan' });
+  const result = await orderService.useFallback(String(req.params.id));
+  if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error });
+  return res.json(result);
+}));
 
-  const db = getDatabase();
-  const clauses = Array.from(variants).map(() => 'o.waNumber LIKE ?').join(' OR ');
-  const params = Array.from(variants).map((value) => `%${value}%`);
+orderRoutes.post('/:id/payment-proof', asyncRoute(async (req, res) => {
+  if (!UUID.test(String(req.params.id))) return res.status(404).json({ error: 'Order not found' });
+  const { proofUrl: submittedProofUrl, proofData } = req.body ?? {};
+  const db = getDb();
+  const order = await db.get('SELECT o.*, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE o.id = ?', [String(req.params.id)]);
+  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (order.status === 'PAID') return res.status(409).json({ error: 'Order sudah lunas' });
 
-  if (!clauses || params.length === 0) {
-    return res.json([]);
-  }
-
-  const sql = `SELECT o.*, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE ${clauses} ORDER BY o.createdAt DESC`;
-  return res.json(db.prepare(sql).all(...params));
-});
-
-orderRoutes.post('/', (req, res) => {
-  ensureColumns();
-
-  const schema = z.object({
-    customerId: z.string(),
-    productId: z.string(),
-    status: z.enum(['PENDING', 'WAITING_PAYMENT', 'PAYMENT_SUBMITTED', 'PAID', 'CANCELLED', 'EXPIRED', 'REFUNDED']).default('PENDING'),
-    total: z.number().nonnegative(),
-    currency: z.string().default('IDR'),
-    title: z.string().optional(),
-    organizer: z.string().optional(),
-    waNumber: z.string().optional(),
-    year: z.number().int().positive().optional(),
-    licenseType: z.string().optional(),
-    licenseExpiresAt: z.string().optional(),
-  });
-
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'Invalid order payload' });
-
-  const resolvedProduct = resolveProductId(parsed.data.productId);
-  const realProductId = resolvedProduct?.id ?? parsed.data.productId;
-
-  const db = getDatabase();
-  const orderId = randomUUID();
-  const dx3Suffix = randomBytes(8).toString('base64').replace(/[^A-Za-z0-9]/g, '').slice(0, 13).toUpperCase();
-  const dx3Code = `DX3${dx3Suffix}`;
-  const isTrial = parsed.data.licenseType === 'trial';
-  if (isTrial && (!resolvedProduct || Number(resolvedProduct.testModeEnabled) !== 1)) {
-    return res.status(400).json({ error: 'Testing mode is disabled for this product' });
-  }
-  if (isTrial && parsed.data.total !== 1) {
-    return res.status(400).json({ error: 'Testing mode must use a total of Rp 1' });
-  }
-  const openAmounts = new Set((db.prepare("SELECT paymentAmount FROM orders WHERE status = 'WAITING_PAYMENT'").all() as any[]).map((row) => Number(row.paymentAmount)));
-  let uniqueSuffix = 100 + Math.floor(Math.random() * 900);
-  while (openAmounts.has(parsed.data.total + uniqueSuffix)) uniqueSuffix = 100 + Math.floor(Math.random() * 900);
-  const paymentAmount = isTrial ? parsed.data.total : parsed.data.total + uniqueSuffix;
-  const paymentMinutes = isTrial ? 5 : 10;
-  const paymentExpiresAt = new Date(Date.now() + paymentMinutes * 60 * 1000).toISOString();
-  const now = new Date().toISOString();
-
-  db.prepare(
-    `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, licenseExpiresAt, paymentAmount, paymentExpiresAt, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    orderId,
-    parsed.data.customerId,
-    realProductId,
-    parsed.data.status,
-    parsed.data.total,
-    parsed.data.currency,
-    dx3Code,
-    parsed.data.title || null,
-    parsed.data.organizer || null,
-    parsed.data.waNumber || null,
-    parsed.data.year || null,
-    parsed.data.licenseType || null,
-    parsed.data.licenseExpiresAt || null,
-    paymentAmount,
-    paymentExpiresAt,
-    now,
-    now,
-  );
-
-  return res.status(201).json({ ok: true, orderId, dx3Code, paymentAmount, paymentExpiresAt });
-});
-
-// PATCH status order (dipakai bot saat user kirim foto bukti)
-orderRoutes.post('/:id/status', (req, res) => {
-  const allowed = ['PENDING', 'WAITING_PAYMENT', 'PAYMENT_SUBMITTED', 'PAID', 'CANCELLED', 'EXPIRED', 'REFUNDED'];
-  const { status } = req.body;
-  if (!status || !allowed.includes(status)) return res.status(400).json({ error: 'Invalid status' });
-  const db = getDatabase();
-  db.prepare('UPDATE orders SET status = ?, updatedAt = ? WHERE id = ?').run(status, new Date().toISOString(), req.params.id);
-  return res.json({ ok: true });
-});
-
-orderRoutes.post('/:id/payment-proof', async (req, res) => {
-  ensureColumns();
-  const { proofUrl: submittedProofUrl, proofData, customerName, productName } = req.body ?? {};
-  let proofUrl = submittedProofUrl;
-  if (typeof proofData === 'string' && /^data:image\/(png|jpe?g|webp);base64,/.test(proofData)) {
-    const match = proofData.match(/^data:image\/(png|jpe?g|webp);base64,(.+)$/);
-    if (!match) return res.status(400).json({ error: 'Invalid payment proof image' });
+  let stored: string | null = null;
+  if (typeof proofData === 'string') {
+    const match = proofData.match(/^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) return res.status(400).json({ error: 'Format gambar tidak didukung (PNG/JPG/WEBP)' });
+    const data = Buffer.from(match[2], 'base64');
+    if (data.length > 5 * 1024 * 1024) return res.status(413).json({ error: 'Ukuran gambar maksimal 5 MB' });
     const extension = match[1] === 'jpeg' ? 'jpg' : match[1];
-    const uploadDir = path.resolve(process.cwd(), 'data', 'payment-proofs');
-    fs.mkdirSync(uploadDir, { recursive: true });
-    const filename = `${randomUUID()}.${extension}`;
-    fs.writeFileSync(path.join(uploadDir, filename), Buffer.from(match[2], 'base64'));
-    proofUrl = `/uploads/payment-proofs/${filename}`;
+    stored = await saveProofImage(`${randomUUID()}.${extension}`, `image/${match[1] === 'jpg' ? 'jpeg' : match[1]}`, data);
+  } else if (typeof submittedProofUrl === 'string' && /^https:\/\/\S{8,500}$/.test(submittedProofUrl)) {
+    stored = submittedProofUrl;
   }
-  if (!proofUrl || typeof proofUrl !== 'string' || (!proofUrl.startsWith('http') && !proofUrl.startsWith('/uploads/'))) {
-    return res.status(400).json({ error: 'Upload a proof image or provide a valid URL' });
-  }
-
-  const db = getDatabase();
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id) as any;
-  if (!order) return res.status(404).json({ error: 'Order not found' });
+  if (!stored) return res.status(400).json({ error: 'Upload foto bukti atau masukkan URL https yang valid' });
 
   const now = new Date().toISOString();
-  db.prepare(
-    `UPDATE orders SET status = ?, proofUrl = ?, proofSubmittedAt = ?, updatedAt = ? WHERE id = ?`
-  ).run('PAYMENT_SUBMITTED', proofUrl, now, now, req.params.id);
-
-  try {
-    const botBaseUrl = process.env.BOT_API_BASE || 'http://127.0.0.1:4002';
-    const orderUrl = `${process.env.APP_URL || 'http://localhost:5175'}/orders/${order.id}`;
-    const notification = {
-      orderId: order.id,
-      customerName: customerName || 'Customer',
-      amount: Number(order.total || 0),
-      proofUrl: proofUrl.startsWith('/') ? `${process.env.APP_URL || 'http://localhost:3002'}${proofUrl}` : proofUrl,
-      productName: productName || order.title || order.id,
-      orderUrl,
-    };
-    let lastFailure = 'WhatsApp bot tidak merespons';
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const response = await fetch(`${botBaseUrl}/bot/notify-new-payment`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(notification),
-      });
-      if (response.ok) break;
-      const body = await response.text().catch(() => '');
-      lastFailure = body || `Bot returned HTTP ${response.status}`;
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000));
-      if (attempt === 2) throw new Error(lastFailure);
-    }
-  } catch (e) {
-    console.error('Failed to notify owner about payment proof:', e instanceof Error ? e.message : e);
-  }
-
+  await db.run('UPDATE orders SET status = ?, proofUrl = ?, proofSubmittedAt = ?, updatedAt = ? WHERE id = ?',
+    ['PAYMENT_SUBMITTED', stored, now, now, order.id]);
+  void notifyOwnerPaymentProof({
+    orderId: order.id,
+    customerName: order.title || 'Customer',
+    amount: Number(order.paymentAmount || order.total || 0),
+    proofUrl: `${process.env.APP_URL || 'https://leonxlab.app'}/api/orders/${order.id}/proof`,
+    productName: order.productName || 'DonasiX3',
+  });
   return res.json({ ok: true, orderId: order.id, status: 'PAYMENT_SUBMITTED' });
-});
+}));
 
-// PATCH waNumber (nomor WA pembeli, disimpan setelah order dibuat)
-orderRoutes.patch('/:id/wa', (req, res) => {
-  ensureColumns();
-  const { waNumber } = req.body;
-  if (!waNumber) return res.status(400).json({ error: 'waNumber required' });
-  const db = getDatabase();
-  db.prepare('UPDATE orders SET waNumber = ? WHERE id = ?').run(waNumber, req.params.id);
+orderRoutes.get('/:id/proof', asyncRoute(async (req, res) => {
+  if (!UUID.test(String(req.params.id))) return res.status(404).end();
+  const order = await getDb().get('SELECT proofUrl FROM orders WHERE id = ?', [String(req.params.id)]);
+  if (!order?.proofUrl) return res.status(404).end();
+  const resolved = await resolveProof(order.proofUrl);
+  if (!resolved) return res.status(404).end();
+  res.set('Cache-Control', 'private, no-store');
+  if ('redirect' in resolved) return res.redirect(302, resolved.redirect);
+  return res.sendFile(resolved.file);
+}));
+
+// ── Admin / internal (WhatsApp bot) ────────────────────────────────────────────
+
+orderRoutes.get('/', requireAdminOrInternal, asyncRoute(async (_req, res) => {
+  return res.json(await getDb().all('SELECT o.*, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId ORDER BY o.createdAt DESC LIMIT 500'));
+}));
+
+orderRoutes.post('/:id/status', requireAdmin, asyncRoute(async (req, res) => {
+  const parsed = z.object({ status: z.enum(['PENDING', 'WAITING_PAYMENT', 'PAYMENT_SUBMITTED', 'CANCELLED', 'EXPIRED', 'REFUNDED']) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid status (gunakan approve untuk menandai lunas)' });
+  await getDb().run('UPDATE orders SET status = ?, updatedAt = ? WHERE id = ?', [parsed.data.status, new Date().toISOString(), String(req.params.id)]);
   return res.json({ ok: true });
-});
+}));
 
-// POST approve — generate license and expose it through the website order page
-orderRoutes.post('/:id/approve', async (req, res) => {
-  const db = getDatabase();
-  const requestedId = String(req.params.id || '').trim();
-  const order = db.prepare('SELECT * FROM orders WHERE LOWER(id) = LOWER(?) OR UPPER(dx3Code) = UPPER(?)').get(requestedId, requestedId) as any;
+/** Manual approval (admin dashboard or owner replying "acc" on WhatsApp). */
+orderRoutes.post('/:id/approve', requireAdminOrInternal, asyncRoute(async (req, res) => {
+  const requested = String(req.params.id || '').trim();
+  const order = await getDb().get('SELECT id FROM orders WHERE LOWER(id) = LOWER(?) OR UPPER(dx3Code) = UPPER(?)', [requested, requested]);
   if (!order) return res.status(404).json({ error: 'Order not found' });
-  const orderId = order.id;
-
-  if (order.status === 'PAID' && order.licenseCode) {
-    return res.json({
-      ok: true,
-      alreadyApproved: true,
-      orderId,
-      compactCode: order.licenseCode,
-      expiresAt: order.licenseExpiresAt || null,
-    });
-  }
-
-  // Mark paid
-  db.prepare('UPDATE orders SET status = ?, updatedAt = ? WHERE id = ?').run('PAID', new Date().toISOString(), orderId);
-
-  try {
-    const expiresAt = order.licenseExpiresAt || calcExpiresAt(order.productId);
-
-    const licenseType = order.licenseType || (order.productId.includes('yearly')
-      ? 'Yearly License'
-      : order.productId.includes('monthly')
-      ? 'Monthly License'
-      : 'Lifetime License');
-
-    const licensePayload = {
-      productId: order.productId,
-      customerId: order.customerId,
-      // Sertakan title & organizer untuk license-manager (field wajib di generateLicense)
-      title: order.title || 'DonasiX3 Event',
-      organizer: order.organizer || 'Unknown',
-      licenseType,
-      environment: 'production',
-      operatingDate: new Date().toISOString(),
-      expiresAt,
-      maxActivations: 3,
-      features: [],
-    };
-
-    const apiPort = process.env.PORT || '3002';
-    const createRes = await fetch(`http://127.0.0.1:${apiPort}/api/licenses`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(licensePayload),
-    });
-    const createJson = await createRes.json() as any;
-
-    // compactCode = kode pendek 16 digit dari leonxlab license-manager (XX-XXXX-XXXX-XXXX)
-    const compactCode = createJson.license?.compactCode || createJson.compactCode || '-';
-    db.prepare('UPDATE orders SET licenseCode = ? WHERE id = ?').run(compactCode, orderId);
-
-    return res.json({ ok: true, orderId, compactCode, expiresAt, license: createJson });
-  } catch (e: any) {
-    console.error('approve error:', e);
-    return res.status(500).json({ error: 'license creation failed', detail: e.message });
-  }
-});
+  const actor = (req as any).user?.role === 'internal' ? 'whatsapp-owner' : `admin:${(req as any).user?.sub}`;
+  const result = await orderService.markPaidAndIssue(order.id, { provider: 'manual', actor });
+  if (!result.ok) return res.status(result.status).json({ error: result.error });
+  return res.json({ ok: true, orderId: order.id, compactCode: result.compactCode, expiresAt: result.expiresAt, alreadyApproved: result.alreadyPaid });
+}));

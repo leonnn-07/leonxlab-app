@@ -2,10 +2,16 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { authService } from '../services/authService.js';
 import jwt from 'jsonwebtoken';
-import { getDatabase } from '@database/connection';
+import rateLimit from 'express-rate-limit';
+import { getDb } from '@database/connection';
+import { asyncRoute } from '../middleware/auth.js';
 import { config } from '../config.js';
 
 export const authRoutes = Router();
+
+// OTP messages go out over WhatsApp: keep them from being used to spam numbers.
+const otpLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false, message: { ok: false, message: 'Terlalu banyak permintaan OTP. Coba lagi nanti.' } });
+const loginLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { ok: false, message: 'Terlalu banyak percobaan. Coba lagi nanti.' } });
 
 const PhoneOtpRequestSchema = z.object({
   phone: z.string().min(8),
@@ -22,7 +28,7 @@ const LoginSchema = z.object({
   otp: z.string().length(6),
 });
 
-authRoutes.post('/request-otp', async (req, res) => {
+authRoutes.post('/request-otp', otpLimiter, async (req, res) => {
   const parsed = PhoneOtpRequestSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, message: 'Nomor telepon tidak valid' });
@@ -39,7 +45,7 @@ authRoutes.post('/request-otp', async (req, res) => {
   return res.json(result);
 });
 
-authRoutes.post('/register', async (req, res) => {
+authRoutes.post('/register', loginLimiter, async (req, res) => {
   const parsed = RegisterSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, message: 'Data registrasi tidak valid' });
@@ -65,7 +71,7 @@ authRoutes.post('/register', async (req, res) => {
   }
 });
 
-authRoutes.post('/login', async (req, res) => {
+authRoutes.post('/login', loginLimiter, async (req, res) => {
   const parsed = LoginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ ok: false, message: 'Phone + OTP login required' });
@@ -94,7 +100,7 @@ authRoutes.post('/logout', (_req, res) => {
   return res.json({ ok: true, message: 'Logged out' });
 });
 
-authRoutes.get('/me', (req, res) => {
+authRoutes.get('/me', asyncRoute(async (req, res) => {
   const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) {
     return res.status(401).json({ ok: false, message: 'Not authenticated' });
@@ -102,19 +108,18 @@ authRoutes.get('/me', (req, res) => {
 
   try {
     const decoded = jwt.verify(token, config.jwtSecret) as { sub?: string };
-    const db = getDatabase();
-    const user = db.prepare('SELECT id, name, email, phone, role FROM users WHERE id = ?').get(decoded.sub) as any;
+    const user = await getDb().get('SELECT id, name, email, phone, role FROM users WHERE id = ?', [decoded.sub]);
     if (user) {
       return res.json({ ok: true, user: { ...user, isAdmin: user.role === 'admin' || user.role === 'owner' } });
     }
-    
+
     return res.status(404).json({ ok: false, message: 'User not found' });
   } catch (error) {
     return res.status(401).json({ ok: false, message: 'Invalid session' });
   }
-});
+}));
 
-authRoutes.patch('/me', (req, res) => {
+authRoutes.patch('/me', asyncRoute(async (req, res) => {
   const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ ok: false, message: 'Not authenticated' });
   const parsed = z.object({ name: z.string().min(1), phone: z.string().optional().nullable() }).safeParse(req.body);
@@ -122,11 +127,12 @@ authRoutes.patch('/me', (req, res) => {
 
   try {
     const decoded = jwt.verify(token, config.jwtSecret) as { sub?: string };
-    const db = getDatabase();
-    db.prepare('UPDATE users SET name = ?, phone = ? WHERE id = ?').run(parsed.data.name, parsed.data.phone || null, decoded.sub);
-    const user = db.prepare('SELECT id, name, email, phone, role FROM users WHERE id = ?').get(decoded.sub);
+    const db = getDb();
+    // Phone is the login identity (OTP); it is not editable from the profile form.
+    await db.run('UPDATE users SET name = ? WHERE id = ?', [parsed.data.name, decoded.sub]);
+    const user = await db.get('SELECT id, name, email, phone, role FROM users WHERE id = ?', [decoded.sub]);
     return res.json({ ok: true, user });
   } catch {
     return res.status(401).json({ ok: false, message: 'Invalid session' });
   }
-});
+}));

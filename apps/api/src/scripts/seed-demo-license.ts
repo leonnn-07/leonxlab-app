@@ -1,61 +1,13 @@
-import { randomUUID, generateKeyPairSync, sign } from 'node:crypto';
-import { getDatabase } from '@database/connection';
+import { closeDatabase, getDb } from '@database/connection';
 import { runMigrations } from '@database/migrations';
-import { seedDefaultData } from '../seed.js';
+import { DEMO_LICENSE, seedDefaultData } from '../seed.js';
 
-const privateKey = process.env.LICENSE_DEV_PRIVATE_KEY;
-if (!privateKey) {
-  throw new Error('LICENSE_DEV_PRIVATE_KEY is required to seed the demo license');
+async function main() {
+  await runMigrations();
+  await seedDefaultData();
+  const row = await getDb().get('SELECT licenseId, compactCode, environment, status FROM licenses WHERE licenseId = ?', [DEMO_LICENSE.licenseId]);
+  console.log(row ? JSON.stringify(row, null, 2) : 'Demo license not seeded (is LICENSE_DEV_PRIVATE_KEY set?)');
+  await closeDatabase();
 }
 
-runMigrations();
-seedDefaultData();
-
-const db = getDatabase();
-const product = db.prepare("SELECT id FROM products WHERE slug = 'donasix3'").get() as { id: string } | undefined;
-if (!product) throw new Error('DonasiX3 product is missing; run the default seed first');
-
-const existing = db.prepare("SELECT referenceCode, offlineLicenseCode FROM licenses WHERE title = 'DEMO EVENT' AND organizer = 'LeonXLab' AND year = 2026 AND environment = 'development'").get() as { referenceCode: string; offlineLicenseCode: string | null } | undefined;
-if (existing?.offlineLicenseCode) {
-  db.prepare("UPDATE licenses SET compactCode = 'LEON-XLAB-DX3E-DEMO' WHERE referenceCode = ?").run(existing.referenceCode);
-  console.log(JSON.stringify(existing, null, 2));
-  console.log('compactCode: LEON-XLAB-DX3E-DEMO');
-  process.exit(0);
-}
-
-const issuedAt = new Date().toISOString();
-const payload = {
-  licenseSchemaVersion: 1,
-  licenseId: `LIC-DEMO-${randomUUID().slice(0, 8).toUpperCase()}`,
-  productId: product.id,
-  appId: null,
-  customerId: null,
-  referenceCode: `DEMO-${randomUUID().replace(/-/g, '').slice(0, 16).toUpperCase()}`,
-  title: 'DEMO EVENT',
-  organizer: 'LeonXLab',
-  year: 2026,
-  environment: 'development' as const,
-  licenseType: 'Lifetime Demo',
-  issuedAt,
-  operatingDate: '2026-01-01',
-  expiresAt: null,
-  maxActivations: 99,
-  features: ['*'],
-};
-
-const canonical = JSON.stringify(payload, Object.keys(payload).sort());
-const signature = sign(null, Buffer.from(canonical), privateKey).toString('base64');
-const offlineLicenseCode = `DX3.${Buffer.from(JSON.stringify({ payload, signature })).toString('base64url')}`;
-const compactCode = 'LEON-XLAB-DX3E-DEMO';
-const now = new Date().toISOString();
-
-db.prepare(`
-  INSERT INTO licenses (id, productId, customerId, compactCode, referenceCode, licenseId, title, organizer, year, licenseType, environment, issuedAt, operatingDate, expiresAt, status, maxActivations, features, offlineLicenseCode, revokedAt, createdAt)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`).run(
-  randomUUID(), product.id, null, compactCode, payload.referenceCode, payload.licenseId, payload.title,
-  payload.organizer, payload.year, payload.licenseType, payload.environment, issuedAt, payload.operatingDate,
-  null, 'active', payload.maxActivations, JSON.stringify(payload.features), offlineLicenseCode, null, now,
-);
-
-console.log(JSON.stringify({ referenceCode: payload.referenceCode, compactCode, offlineLicenseCode }, null, 2));
+void main();

@@ -1,10 +1,19 @@
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { adminRoutes } from './admin.js';
-import { getDatabase } from '@database/connection';
+import jwt from 'jsonwebtoken';
+import { getDb } from '@database/connection';
+import { runMigrations } from '@database/migrations';
+import { decodeOfflineCode } from '@shared/licenseCode';
+import { verifyLicensePayload } from '../services/licenseService.js';
+import { config } from '../config.js';
 
 describe('admin auth guard', () => {
+  beforeAll(async () => {
+    await runMigrations();
+  });
+
   it('rejects unauthenticated access to overview', async () => {
     const app = express();
     app.use(cookieParser());
@@ -165,49 +174,44 @@ describe('admin auth guard', () => {
   });
 
   it('creates a manual license with the DonasiX3 event metadata fields', async () => {
+    await runMigrations();
     const app = express();
+    app.use(cookieParser());
     app.use(express.json());
     app.use('/api/licenses', (await import('./licenses.js')).licenseRoutes);
 
-    const db = getDatabase();
+    const db = getDb();
     const productId = 'manual-license-test-product';
-    db.prepare(`INSERT OR IGNORE INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, createdAt, updatedAt)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(
-        productId,
-        'manual-license-test-product',
-        'Manual License Test Product',
-        'Test product',
-        'Event Software',
-        'Windows',
-        '1.0.0',
-        1000000,
-        'IDR',
-        'published',
-        JSON.stringify(['feature']),
-        '[]',
-        new Date().toISOString(),
-        new Date().toISOString(),
-      );
+    await db.run(`INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+      [productId, 'manual-license-test-product', 'Manual License Test Product', 'Test product', 'Event Software', 'Windows', '1.0.0', 1000000, 'IDR',
+        'published', JSON.stringify(['feature']), '[]', new Date().toISOString(), new Date().toISOString()]);
 
     const server = app.listen(0);
     const port = (server.address() as any).port;
+    const body = JSON.stringify({
+      productId,
+      title: 'PENGGALANGAN DANA PEMBANGUNAN INDONESIA',
+      organizer: 'INDONESIA',
+      year: 2026,
+      licenseType: 'standard',
+      environment: 'production',
+      expiresAt: '2027-09-30T00:00:00.000Z',
+      maxActivations: 3,
+      features: ['display', 'overlay'],
+    });
 
     try {
+      const anonymous = await fetch(`http://127.0.0.1:${port}/api/licenses`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      expect(anonymous.status).toBe(401);
+      const listAnonymous = await fetch(`http://127.0.0.1:${port}/api/licenses`);
+      expect(listAnonymous.status).toBe(401);
+
+      const adminToken = jwt.sign({ sub: 'admin-test', role: 'owner' }, config.jwtSecret);
       const response = await fetch(`http://127.0.0.1:${port}/api/licenses`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          productId,
-          title: 'PENGGALANGAN DANA PEMBANGUNAN INDONESIA',
-          organizer: 'INDONESIA',
-          year: 2026,
-          licenseType: 'standard',
-          environment: 'production',
-          expiresAt: '2027-09-30T00:00:00.000Z',
-          maxActivations: 3,
-          features: ['display', 'overlay'],
-        }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+        body,
       });
 
       expect(response.status).toBe(201);
@@ -216,6 +220,12 @@ describe('admin auth guard', () => {
       expect(payload.license.organizer).toBe('INDONESIA');
       expect(payload.license.operatingDate).toBe(new Date().toISOString().slice(0, 10));
       expect(payload.license.referenceCode).toMatch(/^[A-Z0-9-]+$/);
+      expect(payload.compactCode).toMatch(/^[0-9A-Z]{4}(-[0-9A-Z]{4}){4}$/);
+
+      // The offline code must carry the signature so the desktop app can verify it without internet.
+      const offline = decodeOfflineCode(payload.offlineLicenseCode);
+      expect(offline?.signature).toBeTruthy();
+      expect(verifyLicensePayload(offline!.payload as any, offline!.signature)).toBe(true);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

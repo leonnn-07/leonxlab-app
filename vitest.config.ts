@@ -15,7 +15,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     globals: true,
-    include: ['**/*.test.ts'],
-    exclude: ['node_modules', 'dist'],
+    include: ['apps/**/*.test.ts', 'packages/**/*.test.ts'],
+    exclude: ['**/node_modules/**', '**/dist/**', 'apps/license-manager/**'],
+    testTimeout: 30_000,
   },
 });

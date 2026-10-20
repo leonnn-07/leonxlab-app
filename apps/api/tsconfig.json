@@ -11,10 +11,21 @@
     "outDir": "./dist",
     "baseUrl": "../..",
     "paths": {
-      "@shared/*": ["packages/shared/src/*"],
-      "@database/*": ["packages/database/src/*"],
-      "@api/*": ["apps/api/src/*"]
+      "@shared/*": [
+        "packages/shared/src/*"
+      ],
+      "@database/*": [
+        "packages/database/src/*"
+      ],
+      "@api/*": [
+        "apps/api/src/*"
+      ]
     }
   },
-  "include": ["src/**/*.ts"]
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/**/*.test.ts"
+  ]
 }
