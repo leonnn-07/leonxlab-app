@@ -1,12 +1,12 @@
 import express from 'express';
 import dotenv from 'dotenv';
-import fs from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
-import makeWASocket, { DisconnectReason, downloadMediaMessage, useMultiFileAuthState } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
+import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -31,7 +31,8 @@ const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ownerJid = process.env.OWNER_JID || (ownerNumber ? `${ownerNumber}@s.whatsapp.net` : '');
 const ownerLid = String(process.env.OWNER_LID || '').trim();
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
-const ticketsFile = join(authDir, 'tickets.json');
+// Session + tickets: Postgres (wa_auth) in production so pairing survives restarts, else authDir.
+const authKv = createAuthKv(process.env, authDir);
 
 let sock;
 let latestQr = '';
@@ -43,27 +44,33 @@ let connectedAt = null;
 const tickets = new Map(); // id -> { jid, name, at }
 const forwardedKeys = new Map(); // forwarded message id (owner chat) -> ticket id
 
-function loadTickets() {
+async function loadTickets() {
   try {
-    const data = JSON.parse(fs.readFileSync(ticketsFile, 'utf8'));
+    const raw = (await authKv.getMany([TICKETS_KEY])).get(TICKETS_KEY);
+    if (!raw) return; // first run
+    const data = JSON.parse(raw);
     for (const [id, value] of Object.entries(data.tickets || {})) tickets.set(id, value);
     for (const [key, id] of Object.entries(data.forwarded || {})) forwardedKeys.set(key, id);
-  } catch {
-    // first run
+  } catch (error) {
+    console.error('[bot] cannot load tickets:', error.message);
   }
 }
 
+let ticketSave = Promise.resolve();
+let ticketSavePending = false;
+
+/** Writes are queued one at a time; calls made while a write is queued share the next snapshot. */
 function saveTickets() {
-  try {
-    fs.mkdirSync(authDir, { recursive: true });
+  if (ticketSavePending) return;
+  ticketSavePending = true;
+  ticketSave = ticketSave.then(async () => {
+    ticketSavePending = false;
     // Keep the most recent 500 tickets.
     const entries = [...tickets.entries()].slice(-500);
     const keep = new Set(entries.map(([id]) => id));
     const forwarded = Object.fromEntries([...forwardedKeys.entries()].filter(([, id]) => keep.has(id)).slice(-1000));
-    fs.writeFileSync(ticketsFile, JSON.stringify({ tickets: Object.fromEntries(entries), forwarded }));
-  } catch (error) {
-    console.error('[bot] cannot persist tickets:', error.message);
-  }
+    await authKv.setMany([[TICKETS_KEY, JSON.stringify({ tickets: Object.fromEntries(entries), forwarded })]]);
+  }).catch((error) => console.error('[bot] cannot persist tickets:', error.message));
 }
 
 function ticketFor(jid, name, phone = '') {
@@ -288,9 +295,13 @@ async function handleMessage(message) {
 // ── connection ───────────────────────────────────────────────────────────────
 
 async function connect() {
-  const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  sock = makeWASocket({ auth: state, printQRInTerminal: false, browser: ['LeonXLab', 'Chrome', '1.0.0'] });
-  sock.ev.on('creds.update', saveCreds);
+  const { state, saveCreds } = await useKvAuthState(authKv);
+  sock = makeWASocket({
+    auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
+    printQRInTerminal: false,
+    browser: ['LeonXLab', 'Chrome', '1.0.0'],
+  });
+  sock.ev.on('creds.update', () => saveCreds().catch((error) => console.error('[bot] cannot persist creds:', error.message)));
   sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (qr) {
       latestQr = qr;
@@ -306,8 +317,11 @@ async function connect() {
       ready = false;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
-        // Session revoked from the phone: start over with a fresh QR.
-        fs.rmSync(authDir, { recursive: true, force: true });
+        // Session revoked from the phone: wipe it and start over with a fresh QR (tickets are kept).
+        authKv.clearAuth()
+          .catch((error) => console.error('[bot] cannot clear session:', error.message))
+          .finally(() => setTimeout(() => connect().catch((error) => console.error('[bot] reconnect failed', error)), 2000));
+        return;
       }
       setTimeout(() => connect().catch((error) => console.error('[bot] reconnect failed', error)), 2000);
     }
@@ -414,8 +428,20 @@ app.post('/api/send-otp', requireInternal, async (req, res) => {
   }
 });
 
-loadTickets();
 app.listen(port, () => {
-  console.log(`Baileys bot service listening on http://localhost:${port}`);
-  connect().catch((error) => console.error('[bot] startup failed', error));
+  console.log(`Baileys bot service listening on http://localhost:${port} (session store: ${authKv.kind})`);
+  start();
 });
+
+/** Opens the session store and connects; retried so a database hiccup at boot does not leave the bot offline. */
+async function start(attempt = 1) {
+  try {
+    await authKv.init();
+    await loadTickets();
+    await connect();
+  } catch (error) {
+    const delay = Math.min(60_000, 2000 * attempt);
+    console.error(`[bot] startup failed (attempt ${attempt}), retrying in ${delay / 1000}s:`, error.message);
+    setTimeout(() => start(attempt + 1), delay);
+  }
+}

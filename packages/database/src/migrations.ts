@@ -509,6 +509,15 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 6,
+    name: 'whatsapp-auth-state',
+    up: async (db) => {
+      // Baileys session (creds + signal keys) and the bot's ticket store, so WhatsApp pairing survives
+      // Heroku restarts. Written by apps/bot/src/authStore.js (same DDL, kept in sync).
+      await db.exec(ddl(db, 'CREATE TABLE IF NOT EXISTS wa_auth (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL)'));
+    },
+  },
 ];
 
 let migrated: Promise<void> | null = null;
