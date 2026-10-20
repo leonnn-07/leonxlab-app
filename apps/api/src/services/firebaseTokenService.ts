@@ -1,4 +1,4 @@
-jadiimport jwt from 'jsonwebtoken';
+import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 
 /**
