@@ -214,7 +214,17 @@ export function OrderDetailPage() {
               <Secret label="Endpoint cek update" value={`${window.location.origin}/api/rh/v1/projects/${order.releaseHub.projectId}/latest?current=1.0.0`} />
             </div>
             <div className="mt-5 flex flex-wrap gap-2">
-              <a href="/console/releasehub" className="btn-primary">Buka konsol ReleaseHub</a>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  // Hand the API key to the console through this tab's session storage, never the URL.
+                  try { sessionStorage.setItem('releasehub_api_key', order.releaseHub!.apiKey); } catch { /* private mode: console asks for the key */ }
+                  window.location.href = '/console/releasehub';
+                }}
+              >
+                Buka konsol ReleaseHub
+              </button>
               <a href="/docs/releasehub" className="btn-outline">Dokumentasi API</a>
             </div>
           </Panel>

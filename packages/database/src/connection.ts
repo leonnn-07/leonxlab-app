@@ -38,6 +38,11 @@ function registerIdentifiers(sql: string) {
   }
 }
 
+/** The camelCase spelling remembered for a lower-cased Postgres column name (tests / diagnostics). */
+export function knownIdentifier(lowerCase: string) {
+  return identifierRegistry.get(lowerCase.toLowerCase());
+}
+
 function camelizeRow<T>(row: Record<string, unknown>): T {
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {

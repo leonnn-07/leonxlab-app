@@ -522,6 +522,25 @@ const MIGRATIONS: Migration[] = [
 
 let migrated: Promise<void> | null = null;
 
+/**
+ * A Db that executes nothing and only remembers the SQL it is given. Replaying an already-applied
+ * migration against it registers that migration's camelCase column names, which Postgres folds to
+ * lower case; without this, columns added by migrations from an earlier boot (e.g. rh_projects.apiKey)
+ * came back as "apikey" and read as undefined.
+ */
+function identifierRecorder(dialect: Db['dialect']): Db {
+  const recorder: Db = {
+    dialect,
+    async get(sql) { registerIdentifiers(sql); return undefined; },
+    async all(sql) { registerIdentifiers(sql); return []; },
+    async run(sql) { registerIdentifiers(sql); return { changes: 0 } as Awaited<ReturnType<Db['run']>>; },
+    async exec(sql) { registerIdentifiers(sql); },
+    async tx(fn) { return fn(recorder); },
+    async close() { /* nothing to close */ },
+  };
+  return recorder;
+}
+
 export function runMigrations(db: Db = getDb()) {
   if (!migrated) {
     migrated = (async () => {
@@ -529,7 +548,10 @@ export function runMigrations(db: Db = getDb()) {
       registerIdentifiers(BASE_SCHEMA);
       const applied = new Set((await db.all<{ id: number }>('SELECT id FROM schema_migrations')).map((row) => Number(row.id)));
       for (const migration of MIGRATIONS) {
-        if (applied.has(migration.id)) continue;
+        if (applied.has(migration.id)) {
+          await migration.up(identifierRecorder(db.dialect));
+          continue;
+        }
         await db.tx(async (tx) => {
           await migration.up(tx);
           await tx.run('INSERT INTO schema_migrations (id, name, appliedAt) VALUES (?, ?, ?)', [migration.id, migration.name, new Date().toISOString()]);
