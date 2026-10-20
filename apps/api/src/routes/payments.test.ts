@@ -217,7 +217,16 @@ describe('license activation and DonasiX3 registration', () => {
     const output = await api(`/api/dx3/apps/${reg.body.appId}/token`, { method: 'POST', json: { deviceId: 'output-pc-1', appSecret: reg.body.appSecret } });
     expect(output.status).toBe(200);
     const decoded = jwt.decode(output.body.token) as any;
-    expect(decoded.claims).toMatchObject({ appId: reg.body.appId, role: 'output', pinVersion: 1 });
+    expect(decoded).toMatchObject({
+      iss: 'svc@leonxlab.iam.gserviceaccount.com',
+      sub: 'svc@leonxlab.iam.gserviceaccount.com',
+      aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+      uid: expect.any(String),
+      appId: reg.body.appId,
+      role: 'output',
+      pinVersion: 1,
+    });
+    expect(decoded.claims).toBeUndefined();
     const [header, payload, signature] = output.body.token.split('.');
     expect(verify('RSA-SHA256', Buffer.from(`${header}.${payload}`), firebaseKey.publicKey, Buffer.from(signature, 'base64url'))).toBe(true);
 
@@ -227,7 +236,7 @@ describe('license activation and DonasiX3 registration', () => {
     await getDb().run('DELETE FROM dx3_pin_attempts');
     const input = await api(`/api/dx3/apps/${reg.body.appId}/input-session`, { method: 'POST', json: { pin: rotated.body.pin, operator: 'Meja 1' } });
     expect(input.status).toBe(200);
-    expect((jwt.decode(input.body.token) as any).claims).toMatchObject({ role: 'input', pinVersion: 2 });
+    expect(jwt.decode(input.body.token)).toMatchObject({ appId: reg.body.appId, role: 'input', pinVersion: 2 });
   });
 });
 
