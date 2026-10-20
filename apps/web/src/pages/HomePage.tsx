@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppIcon, SiteLayout, isSubscription, rupiah, useProducts, type Product } from '../components/site';
+import { AppIcon, SiteLayout, isSubscription, priceLabel, useProducts, type Product } from '../components/site';
 
 export function ProductTile({ product }: { product: Product }) {
   return (
@@ -9,7 +9,7 @@ export function ProductTile({ product }: { product: Product }) {
       <div className="line-clamp-1 text-[13px] text-[color:var(--ink-2)]">{product.category}</div>
       <div className="mt-3 line-clamp-2 min-h-[2.6em] text-[13px] text-[color:var(--ink-2)]">{product.tagline}</div>
       <div className="mt-4 text-[13px] font-semibold">
-        {product.price > 0 ? <>{rupiah(product.price)}{isSubscription(product) ? <span className="font-normal text-[color:var(--ink-2)]"> /bulan</span> : null}</> : 'Gratis'}
+        {priceLabel(product)}
       </div>
     </a>
   );
@@ -35,7 +35,7 @@ function Spotlight({ products }: { products: Product[] }) {
         <p className="mt-2 text-[15px] text-white/80">{product.tagline}</p>
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <a href={`/products/${product.slug}`} className="btn rounded bg-white px-5 text-[#1b1b1b] hover:bg-white/90">Lihat detail</a>
-          <span className="text-sm text-white/80">{rupiah(product.price)}{isSubscription(product) ? ' /bulan' : ''}</span>
+          <span className="text-sm text-white/80">{priceLabel(product)}</span>
         </div>
       </div>
       {products.length > 1 && (

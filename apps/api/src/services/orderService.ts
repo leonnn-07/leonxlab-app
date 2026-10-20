@@ -15,6 +15,8 @@ const TEST_PLAN_PRICE = Number(process.env.TEST_PLAN_PRICE || PAKASIR_LIMITS.qri
 
 /** Server-side price list. The browser only chooses a plan id; it never sends a price. */
 export function plansForProduct(product: { price: number; slug?: string; testModeEnabled?: number | boolean }): Plan[] {
+  // Free store apps (price 0) are downloaded, not bought.
+  if (Number(product.price || 0) <= 0) return [];
   const monthly = Math.max(1, Math.round(Number(product.price || 0)));
   // License Manager and ReleaseHub are monthly subscriptions; DonasiX3 offers a monthly and a yearly event license.
   const plans: Plan[] = product.slug === 'license-manager' || product.slug === 'releasehub'
@@ -36,6 +38,24 @@ function normalizeWa(raw: string) {
   if (digits.startsWith('0')) return `62${digits.slice(1)}`;
   if (digits.startsWith('8')) return `62${digits}`;
   return digits;
+}
+
+export function normalizeWaNumber(raw: string) {
+  return normalizeWa(raw);
+}
+
+/** Finds or creates the customer row for a WhatsApp number. */
+async function ensureCustomer(db: Db, waNumber: string, name: string, company: string | null) {
+  const now = new Date().toISOString();
+  const email = `${waNumber}@wa.leonxlab.app`;
+  let customer = await db.get('SELECT id FROM customers WHERE email = ? OR phone = ?', [email, waNumber]);
+  if (!customer) {
+    customer = { id: randomUUID() };
+    await db.run('INSERT INTO customers (id, name, email, phone, company, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING',
+      [customer.id, name, email, waNumber, company, 'active', now]);
+    customer = (await db.get('SELECT id FROM customers WHERE email = ?', [email])) || customer;
+  }
+  return customer as { id: string };
 }
 
 function newOrderCode() {
@@ -137,14 +157,7 @@ export const orderService = {
     }
 
     const now = new Date().toISOString();
-    const email = `${waNumber}@wa.leonxlab.app`;
-    let customer = await db.get('SELECT id FROM customers WHERE email = ? OR phone = ?', [email, waNumber]);
-    if (!customer) {
-      customer = { id: randomUUID() };
-      await db.run('INSERT INTO customers (id, name, email, phone, company, status, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (email) DO NOTHING',
-        [customer.id, input.customerName || input.title, email, waNumber, input.organizer, 'active', now]);
-      customer = (await db.get('SELECT id FROM customers WHERE email = ?', [email])) || customer;
-    }
+    const customer = await ensureCustomer(db, waNumber, input.customerName || input.title, input.organizer);
 
     const order = {
       id: randomUUID(),
@@ -224,7 +237,7 @@ export const orderService = {
    * Marks an order paid and issues its license exactly once, however many times it is called
    * (webhook retries, reconciler, admin approval, GoPay poller racing each other).
    */
-  async markPaidAndIssue(orderId: string, source: { provider: string; providerRef?: string | null; actor?: string }) {
+  async markPaidAndIssue(orderId: string, source: { provider: string; providerRef?: string | null; actor?: string; notify?: boolean }) {
     const db = getDb();
     const outcome = await db.tx(async (tx) => {
       // Row lock on Postgres serializes concurrent webhook/reconciler calls; SQLite transactions are already exclusive.
@@ -249,7 +262,7 @@ export const orderService = {
         const plan = plansForProduct(productRow).find((p) => p.id === order.plan);
         const account = order.lmAccountId
           ? await tx.get('SELECT * FROM lm_accounts WHERE accountId = ?', [order.lmAccountId])
-          : await lmService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: plan?.days ?? 30 }, tx);
+          : await lmService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: Number(order.grantDays) || plan?.days || 30 }, tx);
         await tx.run('UPDATE orders SET lmAccountId = ?, licenseCode = ?, licenseExpiresAt = ?, updatedAt = ? WHERE id = ?',
           [account.accountId, account.accountId, account.expiresAt, now, orderId]);
         await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -262,7 +275,7 @@ export const orderService = {
         const plan = plansForProduct(productRow).find((p) => p.id === order.plan);
         const project = order.rhProjectId
           ? await tx.get('SELECT * FROM rh_projects WHERE projectId = ?', [order.rhProjectId])
-          : await rhService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: plan?.days ?? 30, renewRef: order.renewRef }, tx);
+          : await rhService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: Number(order.grantDays) || plan?.days || 30, renewRef: order.renewRef }, tx);
         await tx.run('UPDATE orders SET rhProjectId = ?, licenseCode = ?, licenseExpiresAt = ?, updatedAt = ? WHERE id = ?',
           [project.projectId, project.projectId, project.expiresAt, now, orderId]);
         await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -274,7 +287,7 @@ export const orderService = {
       if (!license) {
         const product = productRow;
         const plan = plansForProduct(product || { price: order.total, testModeEnabled: 1 }).find((p) => p.id === order.plan);
-        const days = plan?.days ?? (String(order.licenseType || '').toLowerCase().includes('year') ? 360 : 31);
+        const days = Number(order.grantDays) || plan?.days || (String(order.licenseType || '').toLowerCase().includes('year') ? 360 : 31);
         const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
         license = await licenseService.createLicense({
           productId: order.productId,
@@ -297,7 +310,7 @@ export const orderService = {
       return { ok: true as const, firstPayment, order, license, kind: 'donasix3' as const };
     });
 
-    if (outcome.ok && outcome.firstPayment) {
+    if (outcome.ok && outcome.firstPayment && source.notify !== false) {
       const product = await db.get('SELECT name FROM products WHERE id = ?', [outcome.order.productId]);
       void notifyLicenseIssued({
         orderId,
@@ -313,6 +326,48 @@ export const orderService = {
     }
     if (!outcome.ok) return outcome;
     return { ok: true as const, alreadyPaid: !outcome.firstPayment, compactCode: outcome.license.compactCode, expiresAt: outcome.license.expiresAt || null };
+  },
+
+  /**
+   * Admin: assign a product to any user (including the admin) without payment.
+   * Licensed products create one order per unit (Project 1, Project 2, …) and go through the same
+   * issuing path as a paid order; free apps create an access grant instead.
+   */
+  async grant(input: { phone: string; name?: string; productId: string; quantity: number; days: number; title?: string; organizer?: string; notify: boolean; actor: string }) {
+    const db = getDb();
+    const waNumber = normalizeWa(input.phone);
+    if (!/^62\d{8,13}$/.test(waNumber)) return { ok: false as const, status: 400, error: 'Nomor WhatsApp tidak valid' };
+    const product = await db.get('SELECT * FROM products WHERE id = ? OR slug = ?', [input.productId, input.productId]);
+    if (!product) return { ok: false as const, status: 404, error: 'Produk tidak ditemukan' };
+    const customer = await ensureCustomer(db, waNumber, input.name || 'Pelanggan', input.organizer || null);
+    const now = new Date().toISOString();
+
+    if (Number(product.price || 0) <= 0) {
+      const existing = await db.get('SELECT id FROM app_grants WHERE productId = ? AND phone = ? AND revokedAt IS NULL', [product.id, waNumber]);
+      if (!existing) {
+        await db.run('INSERT INTO app_grants (id, productId, customerId, phone, note, grantedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [randomUUID(), product.id, customer.id, waNumber, input.title || null, input.actor, now]);
+      }
+      await db.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [randomUUID(), input.actor, 'APP_GRANTED', 'product', product.id, now, JSON.stringify({ phone: waNumber })]);
+      return { ok: true as const, issued: [{ kind: 'app', productName: product.name, identifier: 'Akses unduhan' }] };
+    }
+
+    const issued: { kind: string; productName: string; identifier: string; orderId: string; expiresAt: string | null }[] = [];
+    const baseTitle = (input.title || (product.slug === 'releasehub' ? 'Project' : product.name)).trim();
+    for (let i = 1; i <= input.quantity; i += 1) {
+      const orderId = randomUUID();
+      const title = input.quantity > 1 ? `${baseTitle} ${i}` : baseTitle;
+      await db.run(
+        `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, plan, grantedBy, grantDays, createdAt, updatedAt)
+         VALUES (?, ?, ?, 'WAITING_PAYMENT', 0, 'IDR', ?, ?, ?, ?, ?, 'Admin Grant', 'monthly', ?, ?, ?, ?)`,
+        [orderId, customer.id, product.id, newOrderCode(), title, input.organizer || input.name || 'LeonXLab', waNumber, new Date().getFullYear(), input.actor, input.days, now, now],
+      );
+      const result = await this.markPaidAndIssue(orderId, { provider: 'admin-grant', actor: input.actor, notify: input.notify });
+      if (!result.ok) return { ok: false as const, status: result.status, error: result.error };
+      issued.push({ kind: product.slug, productName: product.name, identifier: result.compactCode, orderId, expiresAt: result.expiresAt });
+    }
+    return { ok: true as const, issued };
   },
 
   async expireStaleOrders() {

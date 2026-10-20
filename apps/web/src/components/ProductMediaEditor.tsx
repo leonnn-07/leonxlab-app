@@ -1,6 +1,6 @@
 import React from 'react';
 
-type Product = { id: string; name: string; icon?: string | null; screenshots?: string | string[]; tagline?: string | null; publisher?: string | null };
+type Product = { id: string; name: string; icon?: string | null; screenshots?: string | string[] };
 
 function parseShots(value: Product['screenshots']): string[] {
   if (Array.isArray(value)) return value;
@@ -16,12 +16,10 @@ function readAsDataUrl(file: File) {
   });
 }
 
-/** Admin editor for a product's store listing: icon, screenshots, tagline and publisher. */
+/** Admin editor for a product's store media: icon and screenshots. */
 export function ProductMediaEditor({ product, onChanged }: { product: Product; onChanged: () => void }) {
   const [busy, setBusy] = React.useState('');
   const [error, setError] = React.useState('');
-  const [tagline, setTagline] = React.useState(product.tagline || '');
-  const [publisher, setPublisher] = React.useState(product.publisher || 'LeonXLab');
   const shots = parseShots(product.screenshots);
 
   const upload = async (kind: 'icon' | 'screenshot', files: FileList | null) => {
@@ -33,6 +31,7 @@ export function ProductMediaEditor({ product, onChanged }: { product: Product; o
       setBusy(kind === 'icon' ? 'Mengunggah ikon…' : `Mengunggah ${file.name}…`);
       const response = await fetch(`/api/products/${product.id}/media`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind, data: await readAsDataUrl(file) }),
       });
@@ -42,17 +41,16 @@ export function ProductMediaEditor({ product, onChanged }: { product: Product; o
     onChanged();
   };
 
-  const patch = async (body: Record<string, unknown>) => {
+  const patchShots = async (screenshots: string[]) => {
     setBusy('Menyimpan…');
-    const response = await fetch(`/api/products/${product.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    if (!response.ok) setError('Gagal menyimpan.');
+    await fetch(`/api/products/${product.id}`, { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ screenshots }) });
     setBusy('');
     onChanged();
   };
 
   const removeShot = async (url: string) => {
     setBusy('Menghapus…');
-    await fetch(`/api/products/${product.id}/screenshots`, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+    await fetch(`/api/products/${product.id}/screenshots`, { method: 'DELETE', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
     setBusy('');
     onChanged();
   };
@@ -62,67 +60,53 @@ export function ProductMediaEditor({ product, onChanged }: { product: Product; o
     const target = index + delta;
     if (target < 0 || target >= next.length) return;
     [next[index], next[target]] = [next[target], next[index]];
-    void patch({ screenshots: next });
+    void patchShots(next);
   };
 
   return (
-    <div className="mt-3 space-y-3 rounded border border-slate-200 bg-white p-3">
-      <div className="flex items-start gap-3">
-        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-          {product.icon ? <img src={product.icon} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-xs text-slate-400">Ikon</div>}
+    <div className="space-y-5">
+      <div className="flex items-center gap-4">
+        <div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-[color:var(--line)] bg-[#f3f3f3]">
+          {product.icon ? <img src={product.icon} alt="" className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-xs text-[color:var(--ink-3)]">Ikon</div>}
         </div>
-        <div className="text-xs text-slate-600">
-          <div className="font-medium text-slate-800">Ikon produk</div>
-          <div>Persegi, minimal 256×256 px.</div>
-          <div className="mt-1.5 flex gap-2">
-            <label className="cursor-pointer rounded border border-slate-300 bg-slate-50 px-2 py-1 hover:bg-slate-100">
-              Pilih gambar
-              <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { void upload('icon', e.target.files); e.target.value = ''; }} />
-            </label>
-            {product.icon && <button type="button" onClick={() => void patch({ icon: null })} className="rounded px-2 py-1 text-red-600 hover:bg-red-50">Hapus</button>}
-          </div>
+        <div className="text-[13px]">
+          <div className="font-semibold">Ikon</div>
+          <div className="text-[color:var(--ink-2)]">Persegi, minimal 256×256 px, PNG/JPG/WEBP.</div>
+          <label className="btn-outline mt-2 cursor-pointer">
+            Ganti ikon
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { void upload('icon', e.target.files); e.target.value = ''; }} />
+          </label>
         </div>
       </div>
 
       <div>
-        <div className="flex items-center justify-between text-xs">
-          <span className="font-medium text-slate-800">Screenshot ({shots.length}/12)</span>
-          <label className="cursor-pointer rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-700 hover:bg-slate-100">
-            Tambah
+        <div className="flex items-center justify-between text-[13px]">
+          <span className="font-semibold">Screenshot ({shots.length}/12)</span>
+          <label className="btn-outline cursor-pointer">
+            Tambah screenshot
             <input type="file" multiple accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { void upload('screenshot', e.target.files); e.target.value = ''; }} />
           </label>
         </div>
-        {shots.length > 0 && (
-          <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-            {shots.map((url, index) => (
-              <div key={url} className="w-36 shrink-0">
-                <img src={url} alt="" className="aspect-video w-full rounded border border-slate-200 object-cover" />
-                <div className="mt-1 flex justify-between text-[11px]">
-                  <span className="space-x-1">
-                    <button type="button" disabled={index === 0} onClick={() => moveShot(index, -1)} className="rounded px-1 hover:bg-slate-100 disabled:opacity-30">←</button>
-                    <button type="button" disabled={index === shots.length - 1} onClick={() => moveShot(index, 1)} className="rounded px-1 hover:bg-slate-100 disabled:opacity-30">→</button>
-                  </span>
-                  <button type="button" onClick={() => void removeShot(url)} className="text-red-600 hover:underline">Hapus</button>
+        {shots.length === 0
+          ? <p className="mt-2 text-[13px] text-[color:var(--ink-2)]">Belum ada screenshot. Rasio 16:9 terlihat paling baik di halaman produk.</p>
+          : (
+            <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
+              {shots.map((url, index) => (
+                <div key={url} className="w-44 shrink-0">
+                  <img src={url} alt="" className="aspect-video w-full rounded border border-[color:var(--line)] object-cover" />
+                  <div className="mt-1 flex justify-between text-xs">
+                    <span>
+                      <button type="button" disabled={index === 0} onClick={() => moveShot(index, -1)} className="rounded px-1.5 hover:bg-black/[0.04] disabled:opacity-30">Kiri</button>
+                      <button type="button" disabled={index === shots.length - 1} onClick={() => moveShot(index, 1)} className="rounded px-1.5 hover:bg-black/[0.04] disabled:opacity-30">Kanan</button>
+                    </span>
+                    <button type="button" onClick={() => void removeShot(url)} className="text-[#a4262c] hover:underline">Hapus</button>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
       </div>
-
-      <div className="grid gap-2 sm:grid-cols-2">
-        <label className="text-xs text-slate-600">Tagline
-          <input value={tagline} maxLength={120} onChange={(e) => setTagline(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm text-slate-800" />
-        </label>
-        <label className="text-xs text-slate-600">Penerbit
-          <input value={publisher} maxLength={80} onChange={(e) => setPublisher(e.target.value)} className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm text-slate-800" />
-        </label>
-      </div>
-      <div className="flex items-center gap-3">
-        <button type="button" onClick={() => void patch({ tagline, publisher })} className="rounded bg-slate-900 px-3 py-1 text-xs text-white">Simpan info</button>
-        {busy && <span className="text-xs text-slate-500">{busy}</span>}
-        {error && <span className="text-xs text-red-600">{error}</span>}
-      </div>
+      {(busy || error) && <p className={`text-[13px] ${error ? 'text-[#a4262c]' : 'text-[color:var(--ink-2)]'}`}>{error || busy}</p>}
     </div>
   );
 }

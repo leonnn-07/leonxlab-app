@@ -20,7 +20,21 @@ export type Product = {
   publisher: string;
   plans?: Plan[];
   testModeEnabled?: boolean;
+  download: DownloadInfo | null;
 };
+
+export type DownloadInfo = { version: string | null; fileName: string | null; fileSize: number | null; requiresPassword: boolean; access: 'login' | 'granted' };
+
+/** Store label: free apps say "Available", paid products show their price. */
+export function priceLabel(product: Pick<Product, 'price' | 'slug' | 'category' | 'platform'>) {
+  if (product.price <= 0) return 'Available';
+  return `${rupiah(product.price)}${isSubscription(product) ? ' /bulan' : ''}`;
+}
+
+export function fileSizeLabel(bytes: number | null) {
+  if (!bytes) return '';
+  return bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
 
 export function rupiah(value: number) {
   return `Rp${Number(value || 0).toLocaleString('id-ID')}`;
@@ -57,6 +71,7 @@ export function normalizeProduct(raw: any): Product {
     icon: raw.icon || null,
     tagline: raw.tagline || FALLBACK_TAGLINE[raw.slug] || '',
     publisher: raw.publisher || 'LeonXLab',
+    download: raw.download || null,
     testModeEnabled: Boolean(raw.testModeEnabled),
   };
 }

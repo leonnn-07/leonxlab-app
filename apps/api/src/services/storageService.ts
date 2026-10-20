@@ -82,7 +82,7 @@ export async function resolveProof(stored: string): Promise<{ redirect: string }
 const publicBuckets = new Map<string, Promise<void>>();
 
 /** Creates a public-read bucket once (product media, release installers). */
-async function ensurePublicBucket(bucket: string) {
+async function ensurePublicBucket(bucket: string, isPublic = true) {
   if (!publicBuckets.has(bucket)) {
     publicBuckets.set(bucket, (async () => {
       const response = await fetch(`${config.supabaseUrl}/storage/v1/bucket/${bucket}`, { headers: supabaseHeaders() });
@@ -91,7 +91,7 @@ async function ensurePublicBucket(bucket: string) {
         method: 'POST',
         headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
         // Release installers follow the project's global upload limit (Supabase plan); images are capped at 5 MB.
-        body: JSON.stringify({ id: bucket, name: bucket, public: true, ...(bucket === 'product-media' ? { file_size_limit: 5 * 1024 * 1024 } : {}) }),
+        body: JSON.stringify({ id: bucket, name: bucket, public: isPublic, ...(bucket === 'product-media' ? { file_size_limit: 5 * 1024 * 1024 } : {}) }),
       });
       if (!create.ok && create.status !== 409) throw new Error(`Supabase bucket ${bucket}: HTTP ${create.status} ${await create.text()}`);
     })().catch((error) => {
@@ -129,6 +129,8 @@ export async function savePublicFile(bucket: string, objectPath: string, content
 }
 
 export async function deletePublicFile(bucket: string, objectPath: string) {
+  // Never send an empty prefix: Supabase would treat it as "everything in the bucket".
+  if (!objectPath || objectPath.endsWith('/')) return;
   if (isSupabaseStorageConfigured()) {
     await fetch(`${config.supabaseUrl}/storage/v1/object/${bucket}`, {
       method: 'DELETE',
@@ -169,5 +171,89 @@ export async function publicObjectSize(bucket: string, objectPath: string) {
     return fs.statSync(path.join(localPublicDir, bucket, objectPath)).size;
   } catch {
     return null;
+  }
+}
+
+// ── Private files (protected app installers) ─────────────────────────────────
+
+const PRIVATE_BUCKET = 'app-files';
+export const localPrivateDir = path.resolve(process.env.LOCAL_PRIVATE_DIR || path.join(process.cwd(), 'data', 'private'));
+
+function privateLocalPath(objectPath: string) {
+  const file = path.resolve(localPrivateDir, PRIVATE_BUCKET, objectPath);
+  if (!file.startsWith(path.resolve(localPrivateDir, PRIVATE_BUCKET) + path.sep)) throw new Error('invalid path');
+  return file;
+}
+
+/** One-time signed upload URL into the private bucket (null when Supabase is not configured). */
+export async function privateUploadUrl(objectPath: string) {
+  if (!isSupabaseStorageConfigured()) return null;
+  await ensurePublicBucket(PRIVATE_BUCKET, false);
+  const response = await fetch(`${config.supabaseUrl}/storage/v1/object/upload/sign/${PRIVATE_BUCKET}/${objectPath}`, {
+    method: 'POST',
+    headers: supabaseHeaders({ 'Content-Type': 'application/json', 'x-upsert': 'true' }),
+    body: '{}',
+  });
+  if (!response.ok) throw new Error(`Signed upload URL gagal: HTTP ${response.status}`);
+  const body = await response.json() as { url?: string };
+  if (!body.url) throw new Error('Signed upload URL kosong');
+  return `${config.supabaseUrl}/storage/v1${body.url.startsWith('/') ? '' : '/'}${body.url}`;
+}
+
+export async function savePrivateFile(objectPath: string, data: Buffer) {
+  if (isSupabaseStorageConfigured()) {
+    await ensurePublicBucket(PRIVATE_BUCKET, false);
+    const response = await fetch(`${config.supabaseUrl}/storage/v1/object/${PRIVATE_BUCKET}/${objectPath}`, {
+      method: 'POST',
+      headers: supabaseHeaders({ 'Content-Type': 'application/octet-stream', 'x-upsert': 'true' }),
+      body: new Uint8Array(data),
+    });
+    if (!response.ok) throw new Error(`Upload gagal: HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
+    return;
+  }
+  const file = privateLocalPath(objectPath);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, data);
+}
+
+export async function privateObjectSize(objectPath: string) {
+  if (isSupabaseStorageConfigured()) {
+    const response = await fetch(`${config.supabaseUrl}/storage/v1/object/authenticated/${PRIVATE_BUCKET}/${objectPath}`, { method: 'HEAD', headers: supabaseHeaders() });
+    if (!response.ok) return null;
+    return Number(response.headers.get('content-length') || 0) || null;
+  }
+  try {
+    return fs.statSync(privateLocalPath(objectPath)).size;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens a private object for streaming to an authorised user. */
+export async function openPrivateObject(objectPath: string): Promise<{ body: NodeJS.ReadableStream; size: number | null } | null> {
+  if (isSupabaseStorageConfigured()) {
+    const response = await fetch(`${config.supabaseUrl}/storage/v1/object/authenticated/${PRIVATE_BUCKET}/${objectPath}`, { headers: supabaseHeaders() });
+    if (!response.ok || !response.body) return null;
+    const { Readable } = await import('node:stream');
+    return { body: Readable.fromWeb(response.body as any), size: Number(response.headers.get('content-length') || 0) || null };
+  }
+  try {
+    const file = privateLocalPath(objectPath);
+    return { body: fs.createReadStream(file), size: fs.statSync(file).size };
+  } catch {
+    return null;
+  }
+}
+
+export async function deletePrivateFile(objectPath: string) {
+  if (!objectPath || objectPath.endsWith('/')) return;
+  if (isSupabaseStorageConfigured()) {
+    await fetch(`${config.supabaseUrl}/storage/v1/object/${PRIVATE_BUCKET}`, {
+      method: 'DELETE',
+      headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prefixes: [objectPath] }),
+    }).catch(() => undefined);
+  } else {
+    try { fs.rmSync(privateLocalPath(objectPath), { force: true }); } catch { /* ignore */ }
   }
 }

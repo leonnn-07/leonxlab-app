@@ -4,18 +4,21 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '@database/connection';
 import { slugify } from '@shared/utils';
 import { seedDefaultData } from '../seed.js';
-import { asyncRoute, requireAdmin } from '../middleware/auth.js';
+import { asyncRoute, isAdminSession, readSession, requireAdmin } from '../middleware/auth.js';
 import { plansForProduct } from '../services/orderService.js';
 import { deletePublicFile, savePublicFile } from '../services/storageService.js';
+import { appDownloadService } from '../services/appDownloadService.js';
 
 export const productRoutes = Router();
 
-const MediaUrl = z.string().max(600).refine((v) => /^https:\/\//.test(v) || v.startsWith('/api/media/'), 'URL gambar tidak valid');
+const MediaUrl = z.string().max(600).refine((v) => /^https:\/\//.test(v) || v.startsWith('/api/media/') || /^\/products\/[\w.-]+\.png$/.test(v), 'URL gambar tidak valid');
 const IMAGE = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/;
 
-productRoutes.get('/', asyncRoute(async (_req, res) => {
+productRoutes.get('/', asyncRoute(async (req, res) => {
   const db = getDb();
-  let rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY sortOrder ASC, createdAt ASC");
+  // ?all=1 (admin only) also returns archived products.
+  const includeArchived = req.query.all === '1' && isAdminSession(readSession(req));
+  let rows = await db.all(`SELECT * FROM products${includeArchived ? '' : " WHERE status != 'archived'"} ORDER BY sortOrder ASC, createdAt ASC`);
   if (!rows.length) {
     try {
       await seedDefaultData();
@@ -24,13 +27,15 @@ productRoutes.get('/', asyncRoute(async (_req, res) => {
       console.error('[products] Failed to self-heal product seed:', error);
     }
   }
-  return res.json(rows);
+  const downloads = await appDownloadService.infoMap();
+  return res.json(rows.map((row) => ({ ...row, download: downloads.get(row.id) || null })));
 }));
 
 productRoutes.get('/:slug', asyncRoute(async (req, res) => {
   const product = await getDb().get('SELECT * FROM products WHERE slug = ?', [req.params.slug]);
   if (!product) return res.status(404).json({ error: 'Product not found' });
-  return res.json({ ...product, plans: plansForProduct(product) });
+  const downloads = await appDownloadService.infoMap();
+  return res.json({ ...product, plans: plansForProduct(product), download: downloads.get(product.id) || null });
 }));
 
 productRoutes.post('/', requireAdmin, asyncRoute(async (req, res) => {
@@ -74,6 +79,7 @@ productRoutes.patch('/:id', requireAdmin, asyncRoute(async (req, res) => {
     testModeEnabled: z.boolean().optional(),
     tagline: z.string().max(120).optional(),
     publisher: z.string().max(80).optional(),
+    category: z.enum(['Desktop Software', 'SaaS', 'Utilities', 'Event Software', 'Other']).optional(),
     version: z.string().max(40).optional(),
     platform: z.string().max(60).optional(),
     sortOrder: z.number().int().min(0).max(1000).optional(),
@@ -108,7 +114,8 @@ productRoutes.post('/:id/media', requireAdmin, asyncRoute(async (req, res) => {
   const url = await savePublicFile('product-media', `${product.slug}/${parsed.data.kind}-${randomUUID().slice(0, 8)}.${ext}`, `image/${ext === 'jpg' ? 'jpeg' : ext}`, buffer);
   if (parsed.data.kind === 'icon') {
     await db.run('UPDATE products SET icon = ?, updatedAt = ? WHERE id = ?', [url, new Date().toISOString(), product.id]);
-    if (product.icon) await deletePublicFile('product-media', String(product.icon).split('/product-media/')[1] || '');
+    const previous = String(product.icon || '').split('/product-media/')[1];
+    if (previous) await deletePublicFile('product-media', previous);
   } else {
     let shots: string[] = [];
     try { shots = JSON.parse(product.screenshots || '[]'); } catch { shots = []; }

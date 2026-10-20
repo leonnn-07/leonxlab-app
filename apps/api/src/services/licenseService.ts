@@ -241,8 +241,10 @@ export const licenseService = {
 
   async list(filter: { customerId?: string } = {}) {
     const db = getDb();
-    if (filter.customerId) return db.all('SELECT * FROM licenses WHERE customerId = ? ORDER BY createdAt DESC', [filter.customerId]);
-    return db.all('SELECT * FROM licenses ORDER BY createdAt DESC');
+    const select = `SELECT l.*, p.name AS productName, p.slug AS productSlug, p.icon AS productIcon, c.name AS customerName, c.phone AS customerPhone
+      FROM licenses l LEFT JOIN products p ON p.id = l.productId LEFT JOIN customers c ON c.id = l.customerId`;
+    if (filter.customerId) return db.all(`${select} WHERE l.customerId = ? ORDER BY l.createdAt DESC`, [filter.customerId]);
+    return db.all(`${select} ORDER BY l.createdAt DESC`);
   },
 
   async activeActivationCount(licenseRowId: string, db: Db = getDb()) {

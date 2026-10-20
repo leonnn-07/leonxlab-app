@@ -2,9 +2,17 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { getDb } from '@database/connection';
-import { asyncRoute, requireAdmin, requireAdminOrInternal } from '../middleware/auth.js';
+import { asyncRoute, requireAdmin, requireAdminOrInternal, requireUser } from '../middleware/auth.js';
+import { entitlementService } from '../services/entitlementService.js';
 
 export const customerRoutes = Router();
+
+/** The signed-in user's licenses, subscriptions, projects and downloadable apps. */
+customerRoutes.get('/me/entitlements', requireUser, asyncRoute(async (req, res) => {
+  const phone = String((req as any).user?.phone || '').replace(/\D/g, '');
+  if (!phone) return res.json({ items: [], downloads: [] });
+  return res.json({ items: await entitlementService.forPhone(phone), downloads: await entitlementService.downloadsFor(phone) });
+}));
 
 // Customer records contain names and phone numbers: admin only.
 customerRoutes.get('/', requireAdmin, asyncRoute(async (_req, res) => {

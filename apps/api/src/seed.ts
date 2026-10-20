@@ -81,18 +81,14 @@ export async function seedDefaultData() {
   const now = new Date().toISOString();
   for (const item of catalog) {
     const existing = await db.get('SELECT id FROM products WHERE slug = ?', [item.slug]);
-    if (existing) {
-      // Price and screenshots are owned by the admin dashboard; only descriptive fields are refreshed.
-      await db.run("UPDATE products SET name = ?, description = ?, category = ?, platform = ?, version = ?, currency = 'IDR', status = 'published', features = ?, updatedAt = ? WHERE slug = ?",
-        [item.name, item.description, item.category, item.platform, item.version, JSON.stringify(item.features), now, item.slug]);
-      continue;
-    }
+    // Once a product exists, every field belongs to the admin dashboard; the seed only creates.
+    if (existing) continue;
 
     const productId = randomUUID();
     await db.run(
-      `INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'IDR', 'published', ?, '[]', ?, ?)`,
-      [productId, item.slug, item.name, item.description, item.category, item.platform, item.version, item.price, JSON.stringify(item.features), now, now],
+      `INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, icon, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'IDR', 'published', ?, '[]', ?, ?, ?)`,
+      [productId, item.slug, item.name, item.description, item.category, item.platform, item.version, item.price, JSON.stringify(item.features), `/products/${item.slug}.png`, now, now],
     );
     await db.run(
       `INSERT INTO license_types (id, productId, name, slug, durationDays, price, currency, maxActivations, features, environment, createdAt)

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { AppIcon, SiteLayout, isSubscription, localPhone, normalizeProduct, rupiah, useSiteConfig, type Plan, type Product } from '../components/site';
+import { AppIcon, SiteLayout, fileSizeLabel, isSubscription, localPhone, normalizeProduct, rupiah, useSiteConfig, type Plan, type Product } from '../components/site';
+import { DownloadDialog } from '../components/DownloadDialog';
 
 function normalizeWA(raw: string) {
   const d = String(raw).replace(/\D/g, '');
@@ -173,6 +174,7 @@ export function ProductDetailPage() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [buying, setBuying] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [viewer, setViewer] = useState<number | null>(null);
 
   useEffect(() => {
@@ -200,13 +202,15 @@ export function ProductDetailPage() {
   const subscription = isSubscription(product);
   const from = plans.length ? Math.min(...plans.filter((p) => !p.trial).map((p) => p.price)) : product.price;
 
+  const free = product.price <= 0;
   const info: [string, string][] = [
     ['Penerbit', product.publisher],
-    ['Versi', product.version],
+    ['Versi', product.download?.version || product.version],
+    ...(product.download?.fileSize ? [['Ukuran unduhan', fileSizeLabel(product.download.fileSize)] as [string, string]] : []),
     ['Platform', product.platform === 'API' ? 'Web API (semua platform)' : product.platform],
     ['Kategori', product.category],
-    ['Model harga', subscription ? 'Langganan bulanan' : plans.length > 1 ? 'Bulanan atau tahunan' : 'Sekali bayar'],
-    ['Pembayaran', 'QRIS (semua e-wallet dan m-banking)'],
+    ['Model harga', free ? 'Available, tanpa biaya' : subscription ? 'Langganan bulanan' : plans.length > 1 ? 'Bulanan atau tahunan' : 'Sekali bayar'],
+    ...(free ? [] : [['Pembayaran', 'QRIS (semua e-wallet dan m-banking)'] as [string, string]]),
   ];
 
   return (
@@ -219,12 +223,26 @@ export function ProductDetailPage() {
               <h1 className="mt-5 text-[28px] font-semibold leading-tight">{product.name}</h1>
               <div className="mt-1 text-sm"><span className="link">{product.publisher}</span></div>
               <p className="mt-3 text-[13px] text-[color:var(--ink-2)]">{product.tagline}</p>
-              <button type="button" onClick={() => setBuying(true)} disabled={!plans.length} className="btn-primary btn-lg mt-6 w-full">
-                Beli · {rupiah(from)}{subscription ? '/bln' : ''}
-              </button>
-              {copy.docs && <a href={copy.docs} className="btn-outline mt-2 w-full">Dokumentasi API</a>}
+              {free ? (
+                <>
+                  <div className="mt-5 text-sm font-semibold">Available</div>
+                  <button type="button" onClick={() => setDownloading(true)} disabled={!product.download} className="btn-primary btn-lg mt-2 w-full">
+                    {product.download ? 'Unduh' : 'Segera tersedia'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => setBuying(true)} disabled={!plans.length} className="btn-primary btn-lg mt-6 w-full">
+                    Beli · {rupiah(from)}{subscription ? '/bln' : ''}
+                  </button>
+                  {product.download && <button type="button" onClick={() => setDownloading(true)} className="btn-outline mt-2 w-full">Unduh aplikasi</button>}
+                </>
+              )}
+              {copy.docs && !free && <a href={copy.docs} className="btn-outline mt-2 w-full">Dokumentasi API</a>}
               <p className="mt-4 text-xs text-[color:var(--ink-2)]">
-                {subscription ? 'Langganan 30 hari, diperpanjang dengan pembelian berikutnya.' : 'Pilih paket bulanan atau tahunan saat membeli.'}
+                {free
+                  ? `Unduh setelah masuk ke leonxlab.app${product.download?.requiresPassword ? ' dengan password instalasi' : ''}.`
+                  : subscription ? 'Langganan 30 hari, diperpanjang dengan pembelian berikutnya.' : 'Pilih paket bulanan atau tahunan saat membeli.'}
               </p>
             </div>
           </aside>
@@ -257,12 +275,14 @@ export function ProductDetailPage() {
               </section>
             )}
 
-            <section className="card p-5">
-              <h2 className="text-base font-semibold">Yang Anda terima</h2>
-              <ul className="mt-2 list-disc space-y-1.5 pl-5">
-                {copy.deliver.map((item) => <li key={item}>{item}</li>)}
-              </ul>
-            </section>
+            {!free && (
+              <section className="card p-5">
+                <h2 className="text-base font-semibold">Yang Anda terima</h2>
+                <ul className="mt-2 list-disc space-y-1.5 pl-5">
+                  {copy.deliver.map((item) => <li key={item}>{item}</li>)}
+                </ul>
+              </section>
+            )}
 
             <section className="card p-5">
               <h2 className="text-base font-semibold">Informasi tambahan</h2>
@@ -283,6 +303,7 @@ export function ProductDetailPage() {
         </div>
       </div>
       {buying && <CheckoutDialog product={product} plans={plans} onClose={() => setBuying(false)} />}
+      {downloading && product.download && <DownloadDialog app={{ ...product, download: product.download }} onClose={() => setDownloading(false)} />}
       {viewer !== null && <Lightbox shots={product.screenshots} index={viewer} onClose={() => setViewer(null)} onMove={setViewer} />}
     </SiteLayout>
   );

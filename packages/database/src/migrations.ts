@@ -456,6 +456,59 @@ const MIGRATIONS: Migration[] = [
       ]) await db.exec(ddl(db, sql));
     },
   },
+  {
+    id: 5,
+    name: 'app-downloads-and-grants',
+    async up(db) {
+      // Admin "assign product to user": orders created by the admin carry who granted them and for how long.
+      await addColumnIfMissing(db, 'orders', 'grantedBy', 'TEXT');
+      await addColumnIfMissing(db, 'orders', 'grantDays', 'INTEGER');
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS product_downloads (
+          productId TEXT PRIMARY KEY,
+          version TEXT,
+          fileName TEXT,
+          fileSize INTEGER,
+          sha256 TEXT,
+          sourceType TEXT,
+          sourceRef TEXT,
+          passwordHash TEXT,
+          access TEXT NOT NULL DEFAULT 'login',
+          downloads INTEGER NOT NULL DEFAULT 0,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS app_grants (
+          id TEXT PRIMARY KEY,
+          productId TEXT NOT NULL,
+          customerId TEXT,
+          phone TEXT NOT NULL,
+          note TEXT,
+          grantedBy TEXT,
+          createdAt TEXT NOT NULL,
+          revokedAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS download_logs (
+          id TEXT PRIMARY KEY,
+          productId TEXT NOT NULL,
+          userId TEXT,
+          phone TEXT,
+          ip TEXT,
+          createdAt TEXT NOT NULL
+        );
+      `));
+      for (const sql of [
+        'CREATE INDEX IF NOT EXISTS idx_app_grants_phone ON app_grants(phone)',
+        'CREATE INDEX IF NOT EXISTS idx_app_grants_product ON app_grants(productId)',
+        'CREATE INDEX IF NOT EXISTS idx_download_logs_product ON download_logs(productId, createdAt)',
+      ]) await db.exec(ddl(db, sql));
+      // Default store icons (replaceable from the admin page).
+      for (const slug of ['donasix3', 'license-manager', 'releasehub']) {
+        await db.run('UPDATE products SET icon = ? WHERE slug = ? AND icon IS NULL', [`/products/${slug}.png`, slug]);
+      }
+    },
+  },
 ];
 
 let migrated: Promise<void> | null = null;

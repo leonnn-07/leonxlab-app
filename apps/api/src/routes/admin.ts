@@ -1,5 +1,6 @@
-import { Router } from 'express';
-import { timingSafeEqual } from 'node:crypto';
+import express, { Router, type Response } from 'express';
+import { z } from 'zod';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { getDb } from '@database/connection';
 import { config } from '../config.js';
 import { asyncRoute, requireAdmin } from '../middleware/auth.js';
@@ -9,6 +10,9 @@ import { getKeepAliveStatus, runKeepAlive } from '../services/keepAliveService.j
 import { isFirebaseConfigured } from '../services/firebaseTokenService.js';
 import { isSupabaseStorageConfigured } from '../services/storageService.js';
 import { qrDataUrl } from '../services/qrService.js';
+import { orderService } from '../services/orderService.js';
+import { entitlementService } from '../services/entitlementService.js';
+import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
 
 export const adminRoutes = Router();
 
@@ -105,6 +109,120 @@ adminRoutes.get('/overview', asyncRoute(async (_req, res) => {
     activeLicenses: await count("SELECT COUNT(*) AS count FROM licenses WHERE status = 'active'"),
     revokedLicenses: await count("SELECT COUNT(*) AS count FROM licenses WHERE status = 'revoked'"),
     pendingPayments: await count("SELECT COUNT(*) AS count FROM orders WHERE status IN ('WAITING_PAYMENT', 'PAYMENT_SUBMITTED')"),
+    paidOrders: await count("SELECT COUNT(*) AS count FROM orders WHERE status = 'PAID' AND grantedBy IS NULL"),
+    lmAccounts: await count('SELECT COUNT(*) AS count FROM lm_accounts'),
+    rhProjects: await count('SELECT COUNT(*) AS count FROM rh_projects'),
+    appDownloads: await count('SELECT COUNT(*) AS count FROM download_logs'),
     revenue: Number(revenue?.total || 0),
+    recentOrders: await db.all(
+      `SELECT o.id, o.dx3Code, o.status, o.title, o.total, o.waNumber, o.createdAt, o.grantedBy, p.name AS productName
+       FROM orders o LEFT JOIN products p ON p.id = o.productId ORDER BY o.createdAt DESC LIMIT 8`,
+    ),
   });
+}));
+
+// ── User App License: everything every user owns, and admin assignment ─────────
+
+adminRoutes.get('/entitlements', asyncRoute(async (_req, res) => {
+  return res.json(await entitlementService.all());
+}));
+
+adminRoutes.post('/grants', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    phone: z.string().min(8).max(20),
+    name: z.string().trim().max(120).optional(),
+    productId: z.string().min(1).max(80),
+    quantity: z.number().int().min(1).max(20).default(1),
+    days: z.number().int().min(1).max(36_500).default(30),
+    title: z.string().trim().max(160).optional(),
+    organizer: z.string().trim().max(160).optional(),
+    notify: z.boolean().default(false),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Data tidak valid' });
+  const result = await orderService.grant({ ...parsed.data, actor: `admin:${(req as any).user?.sub}` });
+  if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error });
+  return res.status(201).json(result);
+}));
+
+adminRoutes.post('/entitlements/action', asyncRoute(async (req, res) => {
+  const parsed = z.object({ id: z.string().min(3).max(120), action: z.enum(['revoke', 'activate', 'extend']), days: z.number().int().min(1).max(36_500).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'Data tidak valid' });
+  const done = await entitlementService.adminUpdate(parsed.data.id, parsed.data.action, parsed.data.days);
+  if (!done) return res.status(404).json({ ok: false, error: 'Tidak ditemukan' });
+  await getDb().run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [randomUUID(), `admin:${(req as any).user?.sub}`, `ENTITLEMENT_${parsed.data.action.toUpperCase()}`, 'entitlement', parsed.data.id, new Date().toISOString(), JSON.stringify({ days: parsed.data.days ?? null })]);
+  return res.json({ ok: true });
+}));
+
+adminRoutes.delete('/app-grants/:id', asyncRoute(async (req, res) => {
+  await getDb().run('UPDATE app_grants SET revokedAt = ? WHERE id = ? AND revokedAt IS NULL', [new Date().toISOString(), String(req.params.id)]);
+  return res.json({ ok: true });
+}));
+
+// ── Protected app files (installers) ──────────────────────────────────────────
+
+function downloadFail(res: Response, error: unknown) {
+  if (error instanceof DownloadError) return res.status(error.status).json({ ok: false, error: error.message });
+  throw error;
+}
+
+adminRoutes.get('/apps/:productId', asyncRoute(async (req, res) => {
+  return res.json({ ok: true, download: await appDownloadService.adminView(String(req.params.productId)) });
+}));
+
+adminRoutes.patch('/apps/:productId', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    version: z.string().trim().max(40).optional(),
+    access: z.enum(['login', 'granted']).optional(),
+    password: z.string().max(100).nullable().optional(),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'Data tidak valid' });
+  if (parsed.data.password && parsed.data.password.length < 4) return res.status(400).json({ ok: false, error: 'Password minimal 4 karakter' });
+  return res.json({ ok: true, download: await appDownloadService.updateSettings(String(req.params.productId), parsed.data) });
+}));
+
+adminRoutes.post('/apps/:productId/upload-url', asyncRoute(async (req, res) => {
+  const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName : '';
+  try {
+    const prepared = await appDownloadService.prepareUpload(String(req.params.productId), fileName);
+    return res.json({ ok: true, ...prepared });
+  } catch (error) {
+    return downloadFail(res, error);
+  }
+}));
+
+adminRoutes.post('/apps/:productId/complete', asyncRoute(async (req, res) => {
+  const parsed = z.object({ objectPath: z.string().min(3).max(300), fileName: z.string().min(3).max(160), version: z.string().max(40).optional(), sha256: z.string().max(64).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'Data tidak valid' });
+  try {
+    return res.json({ ok: true, download: await appDownloadService.completeUpload(String(req.params.productId), parsed.data) });
+  } catch (error) {
+    return downloadFail(res, error);
+  }
+}));
+
+// Direct upload through the API (local development; production uses the signed upload URL).
+adminRoutes.put('/apps/:productId/file', express.raw({ type: () => true, limit: 95 * 1024 * 1024 }), asyncRoute(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ ok: false, error: 'Body file kosong' });
+  try {
+    const version = typeof req.query.version === 'string' ? req.query.version : undefined;
+    return res.json({ ok: true, download: await appDownloadService.uploadDirect(String(req.params.productId), String(req.query.fileName || ''), req.body, version) });
+  } catch (error) {
+    return downloadFail(res, error);
+  }
+}));
+
+adminRoutes.post('/apps/:productId/source-url', asyncRoute(async (req, res) => {
+  const parsed = z.object({ url: z.string().url().max(800), fileName: z.string().max(160).optional(), version: z.string().max(40).optional() }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'URL tidak valid' });
+  try {
+    return res.json({ ok: true, download: await appDownloadService.setSourceUrl(String(req.params.productId), parsed.data) });
+  } catch (error) {
+    return downloadFail(res, error);
+  }
+}));
+
+adminRoutes.delete('/apps/:productId/file', asyncRoute(async (req, res) => {
+  await appDownloadService.removeFile(String(req.params.productId));
+  return res.json({ ok: true });
 }));
