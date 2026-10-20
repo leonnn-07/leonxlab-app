@@ -2,7 +2,7 @@ import express, { Router, type Response } from 'express';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { asyncRoute } from '../middleware/auth.js';
-import { MAX_DIRECT_UPLOAD_BYTES, RhError, SEMVER, rhService } from '../services/rhService.js';
+import { MAX_DIRECT_UPLOAD_BYTES, RhError, SEMVER, isPublicHttpsUrl, rhService } from '../services/rhService.js';
 
 /** Public ReleaseHub API v1 — documented at /docs/releasehub. */
 export const releaseHubRoutes = Router();
@@ -21,14 +21,7 @@ const Channel = z.string().trim().toLowerCase().regex(/^[a-z][a-z0-9-]{0,19}$/).
 const Notes = z.array(z.object({ type: z.enum(['added', 'changed', 'fixed', 'removed', 'security']).default('changed'), text: z.string().trim().min(1).max(500) })).max(100);
 
 /** Webhooks must be public https endpoints (no loopback/private targets). */
-const WebhookUrl = z.string().url().max(500).refine((value) => {
-  const url = new URL(value);
-  if (url.protocol !== 'https:') return false;
-  const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return false;
-  if (/^\[?[0-9a-f:]+\]?$/i.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
-  return true;
-}, 'Webhook harus URL https publik dengan nama domain');
+const WebhookUrl = z.string().url().max(500).refine(isPublicHttpsUrl, 'Webhook harus URL https publik dengan nama domain');
 
 // ── public (inside the customer's app, no secret) ───────────────────────────
 releaseHubRoutes.get('/v1/projects/:projectId/latest', publicLimiter, asyncRoute(async (req, res) => {
@@ -160,6 +153,22 @@ releaseHubRoutes.put('/v1/project/versions/:version/file', express.raw({ type: (
   try {
     const project = await rhService.authenticate(req.headers.authorization);
     return res.json({ ok: true, version: await rhService.uploadDirect(project, String(req.params.version), fileName, req.body) });
+  } catch (error) {
+    return fail(res, error);
+  }
+}));
+
+// Link an installer hosted elsewhere (GitHub Release asset or any public https URL) instead of uploading.
+releaseHubRoutes.post('/v1/project/versions/:version/file-url', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    url: z.string().url().max(800),
+    sha256: z.string().max(64).optional(),
+    fileName: z.string().min(3).max(160).optional(),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_request', message: 'url wajib diisi (https)' });
+  try {
+    const project = await rhService.authenticate(req.headers.authorization);
+    return res.json({ ok: true, version: await rhService.linkExternalFile(project, String(req.params.version), parsed.data) });
   } catch (error) {
     return fail(res, error);
   }

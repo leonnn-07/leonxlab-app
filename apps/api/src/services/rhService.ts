@@ -85,9 +85,70 @@ function publicVersion(row: RhVersion) {
     mandatory: Boolean(Number(row.mandatory)),
     notes: parseNotes(row.notes),
     publishedAt: row.publishedAt,
-    file: row.fileUrl ? { name: row.fileName, url: row.fileUrl, size: Number(row.fileSize || 0), sha256: row.sha256, silentArgs: row.silentArgs || '' } : null,
+    file: row.fileUrl ? {
+      name: row.fileName, url: row.fileUrl, size: Number(row.fileSize || 0), sha256: row.sha256, silentArgs: row.silentArgs || '',
+      // upload = stored by ReleaseHub; github / url = hosted elsewhere and linked.
+      source: row.filePath ? 'upload' : GITHUB_ASSET.test(row.fileUrl) ? 'github' : 'url',
+    } : null,
     createdAt: row.createdAt,
   };
+}
+
+/** Public https URL with a real domain name (no localhost, private suffixes or IP literals). */
+export function isPublicHttpsUrl(value: string) {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== 'https:' || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return false;
+  if (/^\[?[0-9a-f:]+\]?$/i.test(host) || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  return true;
+}
+
+/** https://github.com/{owner}/{repo}/releases/download/{tag}/{asset} */
+export const GITHUB_ASSET = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/releases\/download\/([^/?#]+)\/([^/?#]+)$/;
+
+type ExternalFile = { name: string; size: number | null; sha256: string | null };
+
+/** Looks the asset up through the GitHub API: size and the sha256 digest GitHub computes for release assets. */
+async function githubAsset(url: string): Promise<ExternalFile | 'rate_limited'> {
+  const [, owner, repo, tag, asset] = GITHUB_ASSET.exec(url)!;
+  const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': 'LeonXLab-ReleaseHub', 'X-GitHub-Api-Version': '2022-11-28' };
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`, { headers, signal: AbortSignal.timeout(8000) });
+  if (response.status === 403 || response.status === 429) return 'rate_limited';
+  if (response.status === 404) throw new RhError('Release GitHub tidak ditemukan. Pastikan repo publik dan tag benar (aplikasi pelanggan tidak bisa mengunduh dari repo private).', 404, 'github_release_not_found');
+  if (!response.ok) throw new RhError(`GitHub API membalas HTTP ${response.status}`, 502, 'github_unavailable');
+  const release = await response.json() as { draft?: boolean; assets?: { name: string; size: number; digest?: string | null }[] };
+  if (release.draft) throw new RhError('Release GitHub masih draft; publikasikan dulu di GitHub', 409, 'github_release_draft');
+  const name = decodeURIComponent(asset);
+  const found = release.assets?.find((a) => a.name === name);
+  if (!found) throw new RhError(`File "${name}" tidak ada di release ${tag}`, 404, 'github_asset_not_found');
+  const digest = found.digest && /^sha256:[a-f0-9]{64}$/i.test(found.digest) ? found.digest.slice(7).toLowerCase() : null;
+  return { name, size: found.size, sha256: digest };
+}
+
+/** HEAD with manually followed redirects, so a redirect can never lead to a private address. */
+async function probeUrl(url: string): Promise<ExternalFile> {
+  let current = url;
+  for (let hop = 0; hop < 5; hop += 1) {
+    if (!isPublicHttpsUrl(current)) throw new RhError('URL (atau redirect-nya) harus https publik', 400, 'invalid_url');
+    let response: Response;
+    try {
+      response = await fetch(current, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+    } catch {
+      throw new RhError('URL file tidak dapat dihubungi', 502, 'url_unreachable');
+    }
+    const location = response.headers.get('location');
+    if (response.status >= 300 && response.status < 400 && location) {
+      current = new URL(location, current).toString();
+      continue;
+    }
+    if (!response.ok) throw new RhError(`URL file membalas HTTP ${response.status}. File harus bisa diunduh publik tanpa login.`, 400, 'url_not_downloadable');
+    const length = Number(response.headers.get('content-length') || 0);
+    return { name: decodeURIComponent(new URL(url).pathname.split('/').pop() || ''), size: length || null, sha256: null };
+  }
+  throw new RhError('Terlalu banyak redirect', 400, 'invalid_url');
 }
 
 function safeFileName(name: string) {
@@ -241,6 +302,36 @@ export const rhService = {
       [name, objectPath, new Date().toISOString(), row.id]);
     const uploadUrl = await signedUploadUrl(RELEASE_BUCKET, objectPath);
     return { fileName: name, objectPath, uploadUrl, method: 'PUT' as const, maxBytes: MAX_RELEASE_BYTES, direct: !uploadUrl };
+  },
+
+  /**
+   * Links an installer hosted elsewhere (typically a GitHub Release asset) instead of uploading it.
+   * The URL must be publicly downloadable because the customer's app fetches it directly.
+   */
+  async linkExternalFile(project: RhProject, version: string, input: { url: string; sha256?: string; fileName?: string }) {
+    const row = await this.requireVersion(project, version);
+    if (row.status === 'published') throw new RhError('Versi sudah dipublikasikan; buat versi baru untuk file baru', 409, 'already_published');
+    const url = input.url.trim();
+    if (!isPublicHttpsUrl(url)) throw new RhError('URL harus https publik dengan nama domain', 400, 'invalid_url');
+    const supplied = input.sha256?.trim().toLowerCase() || null;
+    if (supplied && !/^[a-f0-9]{64}$/.test(supplied)) throw new RhError('sha256 harus 64 karakter hex', 400, 'invalid_request');
+
+    let info: ExternalFile;
+    if (GITHUB_ASSET.test(url)) {
+      const asset = await githubAsset(url);
+      info = asset === 'rate_limited' ? await probeUrl(url) : asset;
+    } else {
+      info = await probeUrl(url);
+    }
+    if (info.sha256 && supplied && info.sha256 !== supplied) throw new RhError('sha256 tidak cocok dengan digest file di GitHub', 400, 'checksum_mismatch');
+    if (info.size && info.size > 4 * 1024 * 1024 * 1024) throw new RhError('File terlalu besar', 413, 'too_large');
+    const name = safeFileName(input.fileName || info.name);
+
+    if (row.filePath) await deletePublicFile(RELEASE_BUCKET, row.filePath);
+    const sha256 = info.sha256 || supplied;
+    await getDb().run('UPDATE rh_versions SET fileName = ?, filePath = NULL, fileUrl = ?, fileSize = ?, sha256 = ?, updatedAt = ? WHERE id = ?',
+      [name, url, info.size, sha256, new Date().toISOString(), row.id]);
+    return publicVersion({ ...row, fileName: name, filePath: null, fileUrl: url, fileSize: info.size, sha256 });
   },
 
   /** Direct upload through the API (development, or small files). */

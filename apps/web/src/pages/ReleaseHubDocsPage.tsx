@@ -10,6 +10,7 @@ const SECTIONS = [
   ['auth', 'Autentikasi'],
   ['versi', 'Buat versi'],
   ['upload', 'Unggah installer'],
+  ['github', 'Pakai GitHub Releases'],
   ['publish', 'Publikasikan'],
   ['webhook', 'Webhook'],
   ['contoh', 'Contoh integrasi'],
@@ -141,6 +142,22 @@ curl -X POST ${BASE}/project/versions/1.2.0/complete \\
   -d "{ \\"sha256\\": \\"$(sha256sum 'dist/KasirPro Setup 1.2.0.exe' | cut -d' ' -f1)\\" }"`}</Code>
         <p><code>/complete</code> memeriksa bahwa file sudah tersimpan, mencatat ukurannya, dan menyimpan SHA-256 yang Anda kirim. Mengunggah ulang ke versi draft akan mengganti file sebelumnya, karena satu versi hanya memiliki satu installer.</p>
         <p className="text-[13px] text-[color:var(--ink-2)]">Batas ukuran file mengikuti paket penyimpanan server (saat ini 50 MB per file pada paket dasar). Hubungi CS bila installer Anda lebih besar.</p>
+      </Section>
+
+      <Section id="github" title="Pakai GitHub Releases (tanpa unggah)">
+        <p>Installer bisa tetap disimpan di GitHub Releases; ReleaseHub hanya menyimpan link-nya. Cocok untuk installer besar (GitHub mengizinkan hingga 2 GB per file) dan untuk pipeline CI yang sudah merilis ke GitHub.</p>
+        <Endpoint method="POST" path="/project/versions/{version}/file-url" auth="secret" />
+        <Code>{`curl -X POST ${BASE}/project/versions/1.2.0/file-url \\
+  -H "Authorization: Bearer $RH_API_KEY" -H "Content-Type: application/json" \\
+  -d '{ "url": "https://github.com/akun/kasir-pro/releases/download/v1.2.0/KasirPro-Setup-1.2.0.exe" }'`}</Code>
+        <ul className="list-disc space-y-1.5 pl-5">
+          <li>Gunakan link aset release (<code>/releases/download/&lt;tag&gt;/&lt;file&gt;</code>), bukan halaman release.</li>
+          <li><b>Repo harus publik.</b> Aplikasi pelanggan mengunduh langsung dari GitHub tanpa login; aset dari repo private akan gagal. Jika kode Anda private, buat repo publik terpisah khusus untuk rilis.</li>
+          <li>Ukuran dan SHA-256 diambil dari GitHub API secara otomatis. Jika Anda mengirim <code>sha256</code>, nilainya harus cocok.</li>
+          <li>Release tidak boleh berstatus draft, dan jangan hapus atau ganti asetnya setelah versi dipublikasikan, karena checksum akan berbeda.</li>
+          <li>URL https publik lain (CDN, server Anda) juga diterima. Untuk itu kirim <code>sha256</code> sendiri agar aplikasi dapat memverifikasi file.</li>
+        </ul>
+        <p>Di respons cek update, <code>latest.file.source</code> bernilai <code>github</code>, <code>url</code>, atau <code>upload</code>.</p>
       </Section>
 
       <Section id="publish" title="Publikasikan">

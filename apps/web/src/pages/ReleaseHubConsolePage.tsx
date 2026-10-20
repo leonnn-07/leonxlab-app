@@ -4,7 +4,7 @@ import { CopyButton, SiteLayout } from '../components/site';
 type Note = { type: 'added' | 'changed' | 'fixed' | 'removed' | 'security'; text: string };
 type Version = {
   version: string; channel: string; status: 'draft' | 'published'; mandatory: boolean; notes: Note[]; publishedAt: string | null; createdAt: string;
-  file: { name: string; url: string; size: number; sha256: string | null; silentArgs: string } | null;
+  file: { name: string; url: string; size: number; sha256: string | null; silentArgs: string; source: 'upload' | 'github' | 'url' } | null;
 };
 type Project = { projectId: string; name: string; webhookUrl: string | null; status: string; expiresAt: string };
 type Delivery = { version: string; url: string; status: number | null; error: string | null; createdAt: string };
@@ -62,6 +62,8 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
   const [notes, setNotes] = useState<Note[]>(v.notes);
   const [silentArgs, setSilentArgs] = useState(v.file?.silentArgs ?? '');
   const [mandatory, setMandatory] = useState(v.mandatory);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkSha, setLinkSha] = useState('');
   const auth = { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' };
   const base = `/api/rh/v1/project/versions/${encodeURIComponent(v.version)}`;
 
@@ -90,6 +92,19 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
       setMessage(error instanceof Error ? error.message : 'Unggah gagal');
     } finally {
       setProgress(null);
+    }
+  }
+
+  async function linkFile() {
+    setMessage('Memeriksa URL…');
+    try {
+      await call('/file-url', { method: 'POST', body: JSON.stringify({ url: linkUrl.trim(), ...(linkSha.trim() ? { sha256: linkSha.trim() } : {}) }) });
+      setMessage('File tertaut.');
+      setLinkUrl('');
+      setLinkSha('');
+      onChanged();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Gagal menautkan');
     }
   }
 
@@ -126,7 +141,7 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
             <div className="label">Installer</div>
             {v.file && (
               <div className="mb-2 space-y-1 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2"><a href={v.file.url} className="link break-all">{v.file.name}</a><span className="text-[color:var(--ink-2)]">{size(v.file.size)}</span></div>
+                <div className="flex flex-wrap items-center gap-2"><a href={v.file.url} className="link break-all">{v.file.name}</a><span className="text-[color:var(--ink-2)]">{v.file.size ? size(v.file.size) : 'ukuran tidak diketahui'} · {v.file.source === 'github' ? 'GitHub Release' : v.file.source === 'url' ? 'URL eksternal' : 'diunggah'}</span></div>
                 {v.file.sha256 && <div className="break-all font-mono text-xs text-[color:var(--ink-2)]">SHA-256 {v.file.sha256}</div>}
               </div>
             )}
@@ -135,6 +150,17 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
                 {v.file ? 'Ganti file' : 'Pilih installer'}
                 <input type="file" className="hidden" accept=".exe,.msi,.msix,.appx,.dmg,.pkg,.deb,.rpm,.AppImage,.zip" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ''; }} disabled={progress !== null} />
               </label>
+            )}
+            {v.status === 'draft' && (
+              <div className="mt-3 rounded border border-[color:var(--line)] bg-white p-3">
+                <div className="text-[13px] font-semibold">Atau tautkan dari GitHub Release</div>
+                <p className="text-xs text-[color:var(--ink-2)]">Salin link aset release, contoh https://github.com/akun/repo/releases/download/v1.2.0/Setup.exe. Repo harus publik. Ukuran dan SHA-256 diambil otomatis dari GitHub.</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://github.com/…/releases/download/…" className="input min-w-0 flex-1" />
+                  <input value={linkSha} onChange={(e) => setLinkSha(e.target.value)} placeholder="SHA-256 (opsional)" className="input w-48 font-mono" />
+                  <button type="button" className="btn-outline" disabled={!linkUrl.trim().startsWith('https://')} onClick={() => void linkFile()}>Tautkan</button>
+                </div>
+              </div>
             )}
             {progress !== null && (
               <div className="mt-2">

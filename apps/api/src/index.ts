@@ -57,6 +57,7 @@ const API_INDEX = {
         'PATCH /api/rh/v1/project                                 (Bearer rhk_live_…)',
         'POST /api/rh/v1/project/versions                         (Bearer rhk_live_…)',
         'POST /api/rh/v1/project/versions/:version/upload-url     (Bearer rhk_live_…)',
+        'POST /api/rh/v1/project/versions/:version/file-url       (Bearer rhk_live_…)  GitHub Release / URL publik',
         'POST /api/rh/v1/project/versions/:version/complete       (Bearer rhk_live_…)',
         'POST /api/rh/v1/project/versions/:version/publish        (Bearer rhk_live_…)',
       ],
