@@ -120,7 +120,7 @@ export function AdminDashboardPage() {
       const res = await fetch('/api/products');
       if (!res.ok) return;
       const data = await readApiResponse(res);
-      const visible = data.filter((product: any) => product.slug === 'donasix3' && product.status !== 'archived');
+      const visible = data.filter((product: any) => product.status !== 'archived');
       setProducts(visible);
       setProductScreenshots(Object.fromEntries(visible.map((product: any) => {
         let screenshots = product.screenshots;
@@ -402,28 +402,28 @@ export function AdminDashboardPage() {
 
   if (authStatus !== 'ok') {
     return (
-      <main className="min-h-screen bg-slate-950 px-4 py-10 text-slate-100">
-        <div className="mx-auto max-w-md rounded-3xl border border-slate-800 bg-slate-900 p-8 shadow-2xl">
-          <div className="mb-5 flex rounded-xl border border-slate-700 bg-slate-950/80 p-1">
+      <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
+        <div className="mx-auto max-w-md rounded-3xl border border-slate-200 bg-white p-8 shadow-2xl">
+          <div className="mb-5 flex rounded-xl border border-slate-300 bg-slate-50/80 p-1">
             <button
               type="button"
               onClick={() => setAuthMode('login')}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${authMode === 'login' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}
+              className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${authMode === 'login' ? 'bg-blue-600 text-white' : 'text-slate-700'}`}
             >
               Login
             </button>
             <button
               type="button"
               onClick={() => setAuthMode('register')}
-              className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${authMode === 'register' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'}`}
+              className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold ${authMode === 'register' ? 'bg-blue-600 text-white' : 'text-slate-700'}`}
             >
               Daftar
             </button>
           </div>
 
-          <p className="text-xs uppercase tracking-[0.3em] text-cyan-400">{authMode === 'login' ? 'Login dengan OTP' : 'Daftar akun baru'}</p>
+          <p className="text-xs uppercase tracking-[0.3em] text-blue-700">{authMode === 'login' ? 'Login dengan OTP' : 'Daftar akun baru'}</p>
           <h1 className="mt-3 text-3xl font-bold">{authMode === 'login' ? 'Login' : 'Daftar'}</h1>
-          <p className="mt-3 text-sm text-slate-400">
+          <p className="mt-3 text-sm text-slate-500">
             {authMode === 'login'
               ? 'Jika akun sudah terdaftar, silakan login dengan OTP.'
               : 'Buat akun baru dan verifikasi melalui OTP.'}
@@ -432,30 +432,30 @@ export function AdminDashboardPage() {
           <form onSubmit={handleSubmitAuth} className="mt-6 space-y-4">
             {authMode === 'register' && (
               <div>
-                <label className="mb-1 block text-sm text-slate-300">Nama</label>
-                <input value={authForm.name} onChange={(e) => setAuthForm((s) => ({ ...s, name: e.target.value }))} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5" placeholder="Contoh: Noel" />
+                <label className="mb-1 block text-sm text-slate-700">Nama</label>
+                <input value={authForm.name} onChange={(e) => setAuthForm((s) => ({ ...s, name: e.target.value }))} className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5" placeholder="Contoh: Noel" />
               </div>
             )}
             <div>
-              <label className="mb-1 block text-sm text-slate-300">Nomor Telepon</label>
-              <input value={authForm.phone} onChange={(e) => setAuthForm((s) => ({ ...s, phone: e.target.value }))} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5" placeholder="0812xxxxxxxx" />
+              <label className="mb-1 block text-sm text-slate-700">Nomor Telepon</label>
+              <input value={authForm.phone} onChange={(e) => setAuthForm((s) => ({ ...s, phone: e.target.value }))} className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5" placeholder="0812xxxxxxxx" />
             </div>
             <div>
-              <label className="mb-1 block text-sm text-slate-300">OTP</label>
-              <input value={authForm.otp} onChange={(e) => setAuthForm((s) => ({ ...s, otp: e.target.value }))} className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5" placeholder="123456" maxLength={6} />
+              <label className="mb-1 block text-sm text-slate-700">OTP</label>
+              <input value={authForm.otp} onChange={(e) => setAuthForm((s) => ({ ...s, otp: e.target.value }))} className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2.5" placeholder="123456" maxLength={6} />
             </div>
 
             <div className="flex gap-2">
-              <button type="button" onClick={handleRequestOtp} className="flex-1 rounded-xl border border-cyan-600 px-3 py-3 text-sm font-semibold text-cyan-300">
+              <button type="button" onClick={handleRequestOtp} className="flex-1 rounded-xl border border-cyan-600 px-3 py-3 text-sm font-semibold text-blue-700">
                 Kirim OTP
               </button>
-              <button type="submit" className="flex-1 rounded-xl bg-cyan-500 px-3 py-3 text-sm font-bold text-slate-950 transition hover:bg-cyan-400">
+              <button type="submit" className="flex-1 rounded-xl bg-blue-600 px-3 py-3 text-sm font-bold text-white transition hover:bg-blue-700">
                 {authMode === 'login' ? 'Login dengan OTP' : 'Daftar akun'}
               </button>
             </div>
 
             {authMessage && (
-              <div className="rounded-xl border border-slate-700 bg-slate-950/80 px-3 py-2 text-sm text-slate-200">{authMessage}</div>
+              <div className="rounded-xl border border-slate-300 bg-slate-50/80 px-3 py-2 text-sm text-slate-800">{authMessage}</div>
             )}
           </form>
         </div>
@@ -464,28 +464,28 @@ export function AdminDashboardPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
+    <main className="min-h-screen bg-slate-50 px-6 py-10 text-slate-900">
       <div className="mx-auto max-w-6xl">
         <header className="mb-8 flex items-center justify-between">
           <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-cyan-400">Admin</p>
+            <p className="text-xs uppercase tracking-[0.25em] text-blue-700">Admin</p>
             <h1 className="mt-2 text-3xl font-bold">Dashboard</h1>
           </div>
           <div className="flex gap-3">
-            <a href="/" className="rounded border border-slate-700 px-3 py-2 text-sm">Home</a>
+            <a href="/" className="rounded border border-slate-300 px-3 py-2 text-sm">Home</a>
             <button type="button" onClick={handleLogout} className="rounded border border-red-700 px-3 py-2 text-sm text-red-200">Logout</button>
           </div>
         </header>
 
         <section className="grid gap-4 md:grid-cols-4">
           {stats.map((item) => (
-            <div key={item.label} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-              <p className="text-sm text-slate-400">{item.label}</p>
-              <p className="mt-4 text-3xl font-bold text-cyan-400">{item.value}</p>
+            <div key={item.label} className="rounded-2xl border border-slate-200 bg-white p-5">
+              <p className="text-sm text-slate-500">{item.label}</p>
+              <p className="mt-4 text-3xl font-bold text-blue-700">{item.value}</p>
             </div>
           ))}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-            <p className="text-sm text-slate-400">WhatsApp Bot Pairing</p>
+          <div className="rounded-2xl border border-slate-200 bg-white p-5">
+            <p className="text-sm text-slate-500">WhatsApp Bot Pairing</p>
             <div className="mt-4">
               {qr ? (
                 <img src={qr} alt="WhatsApp bot pairing QR" className="rounded bg-white p-2" />
@@ -496,49 +496,49 @@ export function AdminDashboardPage() {
           </div>
         </section>
 
-        <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5">
           {pakasirInfo && (
-            <div className="mb-6 rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm">
-              <h3 className="font-semibold text-white">Pakasir (pembayaran utama)</h3>
-              <p className="mt-2 text-slate-300">Status: {pakasirInfo.configured ? `aktif · project ${pakasirInfo.slug}` : 'belum dikonfigurasi (PAKASIR_SLUG / PAKASIR_API_KEY)'}</p>
-              <p className="text-slate-300">Webhook secret: {pakasirInfo.webhookSecretConfigured ? 'terpasang' : 'belum diisi'}</p>
-              <p className="mt-2 text-slate-400">Isi Webhook URL di dashboard Pakasir: <code className="select-all text-cyan-300">{pakasirInfo.webhookUrl}</code></p>
+            <div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
+              <h3 className="font-semibold text-slate-900">Pakasir (pembayaran utama)</h3>
+              <p className="mt-2 text-slate-700">Status: {pakasirInfo.configured ? `aktif · project ${pakasirInfo.slug}` : 'belum dikonfigurasi (PAKASIR_SLUG / PAKASIR_API_KEY)'}</p>
+              <p className="text-slate-700">Webhook secret: {pakasirInfo.webhookSecretConfigured ? 'terpasang' : 'belum diisi'}</p>
+              <p className="mt-2 text-slate-500">Isi Webhook URL di dashboard Pakasir: <code className="select-all text-blue-700">{pakasirInfo.webhookUrl}</code></p>
             </div>
           )}
-          <h2 className="text-xl font-semibold text-white">GoPay QRIS (cadangan){gopayStatus ? ` · ${gopayStatus}` : ''}</h2>
-          <p className="mt-2 text-sm text-slate-400">Token disimpan hanya di server. Jangan tempel token aktif di chat atau commit ke repository.</p>
+          <h2 className="text-xl font-semibold text-slate-900">GoPay QRIS (cadangan){gopayStatus ? ` · ${gopayStatus}` : ''}</h2>
+          <p className="mt-2 text-sm text-slate-500">Token disimpan hanya di server. Jangan tempel token aktif di chat atau commit ke repository.</p>
           <form onSubmit={savePaymentIntegration} className="mt-4 grid gap-3 md:grid-cols-2">
-            <input value={paymentSettings.merchantId} onChange={(e) => setPaymentSettings((s) => ({ ...s, merchantId: e.target.value }))} placeholder="Merchant ID" className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
-            <input value={paymentSettings.browserId} onChange={(e) => setPaymentSettings((s) => ({ ...s, browserId: e.target.value }))} placeholder="Browser ID" className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
-            <textarea value={paymentSettings.bearerToken} onChange={(e) => setPaymentSettings((s) => ({ ...s, bearerToken: e.target.value }))} placeholder="Bearer token baru" className="min-h-24 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs md:col-span-2" />
-            <textarea value={paymentSettings.refreshCookie} onChange={(e) => setPaymentSettings((s) => ({ ...s, refreshCookie: e.target.value }))} placeholder="refresh_token baru saja, tanpa Cookie: prefix" className="min-h-24 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs md:col-span-2" />
-            <input value={paymentSettings.amountScale} onChange={(e) => setPaymentSettings((s) => ({ ...s, amountScale: e.target.value }))} inputMode="numeric" placeholder="Amount scale (default 100)" className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm" />
-            <button type="submit" disabled={savingPaymentSettings} className="rounded bg-cyan-600 px-4 py-2 font-semibold text-white disabled:opacity-60">{savingPaymentSettings ? 'Saving...' : 'Save payment settings'}</button>
+            <input value={paymentSettings.merchantId} onChange={(e) => setPaymentSettings((s) => ({ ...s, merchantId: e.target.value }))} placeholder="Merchant ID" className="rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm" />
+            <input value={paymentSettings.browserId} onChange={(e) => setPaymentSettings((s) => ({ ...s, browserId: e.target.value }))} placeholder="Browser ID" className="rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm" />
+            <textarea value={paymentSettings.bearerToken} onChange={(e) => setPaymentSettings((s) => ({ ...s, bearerToken: e.target.value }))} placeholder="Bearer token baru" className="min-h-24 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-xs md:col-span-2" />
+            <textarea value={paymentSettings.refreshCookie} onChange={(e) => setPaymentSettings((s) => ({ ...s, refreshCookie: e.target.value }))} placeholder="refresh_token baru saja, tanpa Cookie: prefix" className="min-h-24 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-xs md:col-span-2" />
+            <input value={paymentSettings.amountScale} onChange={(e) => setPaymentSettings((s) => ({ ...s, amountScale: e.target.value }))} inputMode="numeric" placeholder="Amount scale (default 100)" className="rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm" />
+            <button type="submit" disabled={savingPaymentSettings} className="rounded bg-blue-600 px-4 py-2 font-semibold text-slate-900 disabled:opacity-60">{savingPaymentSettings ? 'Saving...' : 'Save payment settings'}</button>
           </form>
-          {paymentMessage && <p className="mt-3 rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-300">{paymentMessage}</p>}
+          {paymentMessage && <p className="mt-3 rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-700">{paymentMessage}</p>}
         </section>
 
-        <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-xl font-semibold text-white">Issue License</h2>
+            <h2 className="text-xl font-semibold text-slate-900">Issue License</h2>
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
             <div>
-              <label className="text-sm text-slate-400">Event Title</label>
-              <input type="text" value={issue.title} onChange={(e) => setIssue((s) => ({ ...s, title: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200" placeholder="JAMUAN KASIH..." />
+              <label className="text-sm text-slate-500">Event Title</label>
+              <input type="text" value={issue.title} onChange={(e) => setIssue((s) => ({ ...s, title: e.target.value }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800" placeholder="JAMUAN KASIH..." />
             </div>
             <div>
-              <label className="text-sm text-slate-400">Organizer (Wilayah/Gereja)</label>
-              <input type="text" value={issue.organizer} onChange={(e) => setIssue((s) => ({ ...s, organizer: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200" placeholder="GETSEMANE" />
+              <label className="text-sm text-slate-500">Organizer (Wilayah/Gereja)</label>
+              <input type="text" value={issue.organizer} onChange={(e) => setIssue((s) => ({ ...s, organizer: e.target.value }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800" placeholder="GETSEMANE" />
             </div>
             <div>
-              <label className="text-sm text-slate-400">Year</label>
-              <input type="number" value={issue.year} onChange={(e) => setIssue((s) => ({ ...s, year: Number(e.target.value) }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200" />
+              <label className="text-sm text-slate-500">Year</label>
+              <input type="number" value={issue.year} onChange={(e) => setIssue((s) => ({ ...s, year: Number(e.target.value) }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800" />
             </div>
             <div>
-              <label className="text-sm text-slate-400">License Duration</label>
-              <select value={issue.durationMonths} onChange={(e) => setIssue((s) => ({ ...s, durationMonths: Number(e.target.value) }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200">
+              <label className="text-sm text-slate-500">License Duration</label>
+              <select value={issue.durationMonths} onChange={(e) => setIssue((s) => ({ ...s, durationMonths: Number(e.target.value) }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800">
                 <option value={1}>1 month</option>
                 <option value={3}>3 months</option>
                 <option value={6}>6 months</option>
@@ -548,39 +548,39 @@ export function AdminDashboardPage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2 mt-4">
-            <select value={issue.licenseType} onChange={(e) => setIssue((s) => ({ ...s, licenseType: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200">
+            <select value={issue.licenseType} onChange={(e) => setIssue((s) => ({ ...s, licenseType: e.target.value }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800">
               <option value="standard">Standard</option>
               <option value="pro">Pro</option>
               <option value="enterprise">Enterprise</option>
             </select>
 
-            <select value={issue.environment} onChange={(e) => setIssue((s) => ({ ...s, environment: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200">
+            <select value={issue.environment} onChange={(e) => setIssue((s) => ({ ...s, environment: e.target.value }))} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-slate-800">
               <option value="production">Production</option>
               <option value="development">Development</option>
             </select>
           </div>
           <div className="mt-4 text-right">
-            <button onClick={issueLicense} disabled={issuingRef.current} className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 font-semibold text-white">
+            <button onClick={issueLicense} disabled={issuingRef.current} className="rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-4 py-2 font-semibold text-slate-900">
               {issuingRef.current ? 'Generating...' : 'Issue License'}
             </button>
           </div>
         </section>
 
-        <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-xl font-semibold text-white">Products</h2>
-            <button onClick={loadProducts} className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700">Refresh</button>
+            <h2 className="text-xl font-semibold text-slate-900">Products</h2>
+            <button onClick={loadProducts} className="rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm text-slate-800 hover:bg-slate-200">Refresh</button>
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-3">
               {products.map((p) => (
-                <div key={p.id} className="rounded border border-slate-800 bg-slate-950 p-3">
+                <div key={p.id} className="rounded border border-slate-200 bg-slate-50 p-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <div className="text-sm text-slate-400">{p.category}</div>
+                      <div className="text-sm text-slate-500">{p.category}</div>
                       <div className="mt-1 font-semibold">{p.name}</div>
-                      <div className="text-xs text-slate-400">{p.version} • {p.platform}</div>
+                      <div className="text-xs text-slate-500">{p.version} • {p.platform}</div>
                     </div>
                     <div className="text-right">
                       <div className="font-mono text-sm">{Number(p.price).toLocaleString('id-ID')} {p.currency}</div>
@@ -590,19 +590,19 @@ export function AdminDashboardPage() {
                       value={productScreenshots[p.id] || ''}
                       onChange={(e) => setProductScreenshots((current) => ({ ...current, [p.id]: e.target.value }))}
                       placeholder="Screenshot URLs, one per line"
-                      className="mt-3 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                      className="mt-3 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
                     />
-                    <label className="mt-3 block text-xs text-slate-400">Harga dasar bulanan (IDR)</label>
+                    <label className="mt-3 block text-xs text-slate-500">Harga dasar bulanan (IDR)</label>
                     <input
                       type="number"
                       min="0"
                       value={productPrices[p.id] || ''}
                       onChange={(e) => setProductPrices((current) => ({ ...current, [p.id]: e.target.value }))}
-                      className="mt-1 w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-sm text-slate-200"
+                      className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800"
                     />
-                    <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-cyan-600 px-3 py-1 text-xs text-white">Simpan harga & media</button>
+                    <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-blue-600 px-3 py-1 text-xs text-slate-900">Simpan harga & media</button>
                     <div className="mt-4 flex items-center justify-between gap-3 rounded border border-amber-500/30 bg-amber-500/10 p-3">
-                      <label className="flex items-center gap-2 text-sm text-slate-200">
+                      <label className="flex items-center gap-2 text-sm text-slate-800">
                       <input type="checkbox" checked={Boolean(productTestModes[p.id])} onChange={(e) => setProductTestModes((current) => ({ ...current, [p.id]: e.target.checked }))} />
                       Aktifkan testing Rp 1
                       </label>
@@ -622,35 +622,35 @@ export function AdminDashboardPage() {
               ))}
             </div>
 
-            <div className="rounded border border-slate-800 bg-slate-950 p-4">
-              <h3 className="text-sm font-semibold text-white">Create Product</h3>
+            <div className="rounded border border-slate-200 bg-slate-50 p-4">
+              <h3 className="text-sm font-semibold text-slate-900">Create Product</h3>
               <div className="mt-3 space-y-2 text-sm">
-                <input placeholder="Name" value={newProduct.name} onChange={(e) => setNewProduct((s) => ({ ...s, name: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200" />
-                <input placeholder="Price" type="number" value={newProduct.price} onChange={(e) => setNewProduct((s) => ({ ...s, price: Number(e.target.value) }))} className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200" />
-                <select value={newProduct.category} onChange={(e) => setNewProduct((s) => ({ ...s, category: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200">
+                <input placeholder="Name" value={newProduct.name} onChange={(e) => setNewProduct((s) => ({ ...s, name: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
+                <input placeholder="Price" type="number" value={newProduct.price} onChange={(e) => setNewProduct((s) => ({ ...s, price: Number(e.target.value) }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
+                <select value={newProduct.category} onChange={(e) => setNewProduct((s) => ({ ...s, category: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800">
                   <option>Event Software</option>
                   <option>SaaS</option>
                   <option>Utilities</option>
                 </select>
-                <textarea placeholder="Description" value={newProduct.description} onChange={(e) => setNewProduct((s) => ({ ...s, description: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200" />
-                <textarea placeholder="Screenshot URLs, one per line" value={newProduct.screenshots} onChange={(e) => setNewProduct((s) => ({ ...s, screenshots: e.target.value }))} className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200" />
+                <textarea placeholder="Description" value={newProduct.description} onChange={(e) => setNewProduct((s) => ({ ...s, description: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
+                <textarea placeholder="Screenshot URLs, one per line" value={newProduct.screenshots} onChange={(e) => setNewProduct((s) => ({ ...s, screenshots: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
                 <div className="flex justify-end">
-                  <button onClick={createProduct} disabled={creating} className="rounded bg-cyan-600 px-3 py-1.5 text-sm text-white">{creating ? 'Creating...' : 'Create'}</button>
+                  <button onClick={createProduct} disabled={creating} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-slate-900">{creating ? 'Creating...' : 'Create'}</button>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <section className="mt-8 rounded-2xl border border-slate-800 bg-slate-900 p-5">
+        <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-5">
           <div className="mb-4 flex items-center justify-between">
-            <h2 className="text-xl font-semibold text-white">Licenses</h2>
-            <button onClick={loadLicenses} className="rounded border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700">Refresh</button>
+            <h2 className="text-xl font-semibold text-slate-900">Licenses</h2>
+            <button onClick={loadLicenses} className="rounded border border-slate-300 bg-slate-100 px-3 py-1.5 text-sm text-slate-800 hover:bg-slate-200">Refresh</button>
           </div>
 
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-sm">
-              <thead className="border-b border-slate-800 text-slate-400">
+              <thead className="border-b border-slate-200 text-slate-500">
                 <tr>
                   <th className="py-3 pr-4">License ID</th>
                   <th className="py-3 pr-4">Title</th>
@@ -666,15 +666,15 @@ export function AdminDashboardPage() {
               </thead>
               <tbody>
                 {licenses.map((license) => (
-                  <tr key={license.id} className="border-b border-slate-800">
-                    <td className="py-3 pr-4 font-mono text-xs text-cyan-300">{license.licenseId}</td>
+                  <tr key={license.id} className="border-b border-slate-200">
+                    <td className="py-3 pr-4 font-mono text-xs text-blue-700">{license.licenseId}</td>
                     <td className="py-3 pr-4 text-xs">{license.title || '—'}</td>
                     <td className="py-3 pr-4 text-xs">{license.organizer || '—'}</td>
                     <td className="py-3 pr-4 text-xs">{license.year || '—'}</td>
                     <td className="py-3 pr-4">{license.licenseType}</td>
                     <td className="py-3 pr-4">{license.environment}</td>
                     <td className="py-3 pr-4">
-                      <span className={`rounded px-2 py-1 text-xs ${license.status === 'active' ? 'bg-emerald-900/60 text-emerald-300' : license.status === 'expired' ? 'bg-amber-900/60 text-amber-300' : 'bg-red-900/60 text-red-300'}`}>
+                      <span className={`rounded px-2 py-1 text-xs ${license.status === 'active' ? 'bg-emerald-900/60 text-emerald-700' : license.status === 'expired' ? 'bg-amber-900/60 text-amber-700' : 'bg-red-900/60 text-red-700'}`}>
                         {license.status}
                       </span>
                     </td>
@@ -686,13 +686,13 @@ export function AdminDashboardPage() {
                       <button
                         onClick={() => openEditLicense(license)}
                         disabled={savingId === license.id}
-                        className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-500 disabled:opacity-60"
+                        className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-blue-500 disabled:opacity-60"
                       >
                         Edit
                       </button>
                       <button
                         onClick={() => void deleteLicense(license.id)}
-                        className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500"
+                        className="rounded bg-red-600 px-3 py-1.5 text-xs font-medium text-slate-900 hover:bg-red-500"
                       >
                         Delete
                       </button>
@@ -704,16 +704,16 @@ export function AdminDashboardPage() {
           </div>
           {editingLicense && (
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-              <form onSubmit={(event) => { event.preventDefault(); void saveLicenseEdit(); }} className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6">
+              <form onSubmit={(event) => { event.preventDefault(); void saveLicenseEdit(); }} className="w-full max-w-lg rounded-2xl border border-slate-300 bg-white p-6">
                 <h3 className="text-lg font-semibold">Edit License</h3>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
-                  <input aria-label="Title" value={editForm.title} onChange={(e) => setEditForm((s) => ({ ...s, title: e.target.value }))} placeholder="Title" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
-                  <input aria-label="Wilayah" value={editForm.organizer} onChange={(e) => setEditForm((s) => ({ ...s, organizer: e.target.value }))} placeholder="Wilayah / Organizer" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
-                  <input aria-label="Year" type="number" value={editForm.year} onChange={(e) => setEditForm((s) => ({ ...s, year: e.target.value }))} placeholder="Year" className="rounded border border-slate-700 bg-slate-950 px-3 py-2" />
-                  <label className="text-xs text-slate-400">Expired date<input aria-label="Expired date" type="date" value={editForm.expiresAt} onChange={(e) => setEditForm((s) => ({ ...s, expiresAt: e.target.value }))} className="mt-1 w-full rounded border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-200" /></label>
+                  <input aria-label="Title" value={editForm.title} onChange={(e) => setEditForm((s) => ({ ...s, title: e.target.value }))} placeholder="Title" className="rounded border border-slate-300 bg-slate-50 px-3 py-2" />
+                  <input aria-label="Wilayah" value={editForm.organizer} onChange={(e) => setEditForm((s) => ({ ...s, organizer: e.target.value }))} placeholder="Wilayah / Organizer" className="rounded border border-slate-300 bg-slate-50 px-3 py-2" />
+                  <input aria-label="Year" type="number" value={editForm.year} onChange={(e) => setEditForm((s) => ({ ...s, year: e.target.value }))} placeholder="Year" className="rounded border border-slate-300 bg-slate-50 px-3 py-2" />
+                  <label className="text-xs text-slate-500">Expired date<input aria-label="Expired date" type="date" value={editForm.expiresAt} onChange={(e) => setEditForm((s) => ({ ...s, expiresAt: e.target.value }))} className="mt-1 w-full rounded border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-800" /></label>
                 </div>
                 <div className="mt-5 flex justify-end gap-2">
-                  <button type="button" onClick={() => setEditingLicense(null)} className="rounded bg-slate-700 px-4 py-2 text-sm">Cancel</button>
+                  <button type="button" onClick={() => setEditingLicense(null)} className="rounded bg-slate-200 px-4 py-2 text-sm">Cancel</button>
                   <button type="submit" disabled={savingId === editingLicense.id} className="rounded bg-emerald-600 px-4 py-2 text-sm font-semibold">Save</button>
                 </div>
               </form>

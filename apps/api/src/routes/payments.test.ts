@@ -230,3 +230,39 @@ describe('license activation and DonasiX3 registration', () => {
     expect((jwt.decode(input.body.token) as any).claims).toMatchObject({ role: 'input', pinVersion: 2 });
   });
 });
+
+describe('License Manager subscription and API', () => {
+  it('provisions an API account on purchase and serves the documented API', async () => {
+    const order = await api('/api/orders/checkout', { method: 'POST', json: { productSlug: 'license-manager', plan: 'monthly', title: 'Toko Software', organizer: 'PT Contoh', waNumber: '081299990000' } });
+    expect(order.body.payment.amount).toBe(100000);
+    await api(`/api/orders/${order.body.orderId}/approve`, { method: 'POST', headers: { 'X-Internal-Secret': 'internal-test-secret' } });
+    const view = await api(`/api/orders/${order.body.orderId}`);
+    const lm = view.body.licenseManager;
+    expect(lm.accountId).toMatch(/^lm_[0-9a-f]{12}$/);
+    expect(lm.apiKey).toMatch(/^lmk_live_/);
+
+    expect((await api('/api/lm/v1/licenses', { method: 'POST', json: {} })).status).toBe(401);
+    const created = await api('/api/lm/v1/licenses', { method: 'POST', headers: { Authorization: `Bearer ${lm.apiKey}` }, json: { product: 'my-app', maxActivations: 1 } });
+    expect(created.status).toBe(201);
+    const key = created.body.license.licenseKey;
+
+    const activated = await api('/api/lm/v1/activate', { method: 'POST', json: { accountId: lm.accountId, licenseKey: key.toLowerCase(), deviceId: 'pc-1' } });
+    expect(activated.body.valid).toBe(true);
+    const { signature, ok: _ok, ...payload } = activated.body;
+    const { canonicalLicensePayload } = await import('@shared/licenseCode');
+    expect(verify(null, Buffer.from(canonicalLicensePayload(payload)), lm.publicKey, Buffer.from(signature, 'base64'))).toBe(true);
+
+    expect((await api('/api/lm/v1/activate', { method: 'POST', json: { accountId: lm.accountId, licenseKey: key, deviceId: 'pc-2' } })).body).toMatchObject({ valid: false, reason: 'activation_limit' });
+    expect((await api('/api/lm/v1/validate', { method: 'POST', json: { accountId: lm.accountId, licenseKey: key, deviceId: 'pc-1' } })).body.valid).toBe(true);
+
+    await api(`/api/lm/v1/licenses/${key}`, { method: 'PATCH', headers: { Authorization: `Bearer ${lm.apiKey}` }, json: { status: 'revoked' } });
+    expect((await api('/api/lm/v1/validate', { method: 'POST', json: { accountId: lm.accountId, licenseKey: key, deviceId: 'pc-1' } })).body).toMatchObject({ valid: false, status: 'revoked' });
+
+    // Renewal with the same WhatsApp number extends the same account.
+    const renewal = await api('/api/orders/checkout', { method: 'POST', json: { productSlug: 'license-manager', plan: 'monthly', title: 'Toko Software', organizer: 'PT Contoh', waNumber: '081299990000' } });
+    await api(`/api/orders/${renewal.body.orderId}/approve`, { method: 'POST', headers: { 'X-Internal-Secret': 'internal-test-secret' } });
+    const renewed = (await api(`/api/orders/${renewal.body.orderId}`)).body.licenseManager;
+    expect(renewed.accountId).toBe(lm.accountId);
+    expect(Date.parse(renewed.expiresAt)).toBeGreaterThan(Date.parse(lm.expiresAt));
+  });
+});

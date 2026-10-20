@@ -5,6 +5,7 @@ import { licenseService } from './licenseService.js';
 import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASIR_LIMITS, paymentLinkFor } from './pakasirService.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
+import { lmService } from './lmService.js';
 
 export type PlanId = 'monthly' | 'yearly' | 'trial';
 export type Plan = { id: PlanId; label: string; days: number; price: number; trial: boolean };
@@ -12,12 +13,15 @@ export type Plan = { id: PlanId; label: string; days: number; price: number; tri
 const TEST_PLAN_PRICE = Number(process.env.TEST_PLAN_PRICE || PAKASIR_LIMITS.qris.min);
 
 /** Server-side price list. The browser only chooses a plan id; it never sends a price. */
-export function plansForProduct(product: { price: number; testModeEnabled?: number | boolean }): Plan[] {
+export function plansForProduct(product: { price: number; slug?: string; testModeEnabled?: number | boolean }): Plan[] {
   const monthly = Math.max(1, Math.round(Number(product.price || 0)));
-  const plans: Plan[] = [
-    { id: 'monthly', label: '1 Bulan', days: 31, price: monthly, trial: false },
-    { id: 'yearly', label: '1 Tahun', days: 360, price: monthly * 2, trial: false },
-  ];
+  // License Manager is a monthly subscription; DonasiX3 offers a monthly and a yearly event license.
+  const plans: Plan[] = product.slug === 'license-manager'
+    ? [{ id: 'monthly', label: '1 Bulan', days: 30, price: monthly, trial: false }]
+    : [
+      { id: 'monthly', label: '1 Bulan', days: 31, price: monthly, trial: false },
+      { id: 'yearly', label: '1 Tahun', days: 360, price: monthly * 2, trial: false },
+    ];
   if (Number(product.testModeEnabled) === 1 || product.testModeEnabled === true) {
     plans.push({ id: 'trial', label: 'Uji Pembayaran', days: 31, price: TEST_PLAN_PRICE, trial: true });
   }
@@ -192,12 +196,15 @@ export const orderService = {
     const db = getDb();
     const order = await db.get(
       `SELECT o.id, o.status, o.title, o.organizer, o.year, o.total, o.currency, o.dx3Code, o.licenseCode, o.licenseExpiresAt, o.licenseType,
-              o.plan, o.paymentProvider, o.paymentAmount, o.paymentExpiresAt, o.proofUrl, o.createdAt, o.paidAt, p.name AS productName
+              o.plan, o.paymentProvider, o.paymentAmount, o.paymentExpiresAt, o.proofUrl, o.createdAt, o.paidAt, o.lmAccountId,
+              p.name AS productName, p.slug AS productSlug
        FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE o.id = ?`, [orderId]);
     if (!order) return null;
-    const license = order.licenseCode ? await licenseService.getByOrderId(orderId) : null;
+    const license = order.licenseCode && order.productSlug !== 'license-manager' ? await licenseService.getByOrderId(orderId) : null;
+    const { lmAccountId, ...rest } = order;
     return {
-      ...order,
+      ...rest,
+      licenseManager: lmAccountId && order.status === 'PAID' ? await lmService.ownerView(lmAccountId) : null,
       proofUrl: order.proofUrl ? `/api/orders/${order.id}/proof` : null,
       offlineLicenseCode: license?.offlineLicenseCode || null,
       payment: order.status === 'WAITING_PAYMENT' ? await this.currentPayment(orderId) : null,
@@ -227,9 +234,23 @@ export const orderService = {
           [now, now, orderId, source.provider, source.providerRef]);
       }
 
+      const productRow = await tx.get('SELECT * FROM products WHERE id = ?', [order.productId]);
+      if (productRow?.slug === 'license-manager') {
+        // License Manager subscription: provision (or extend) the API account instead of a DonasiX3 license.
+        const plan = plansForProduct(productRow).find((p) => p.id === order.plan);
+        const account = order.lmAccountId
+          ? await tx.get('SELECT * FROM lm_accounts WHERE accountId = ?', [order.lmAccountId])
+          : await lmService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: plan?.days ?? 30 }, tx);
+        await tx.run('UPDATE orders SET lmAccountId = ?, licenseCode = ?, licenseExpiresAt = ?, updatedAt = ? WHERE id = ?',
+          [account.accountId, account.accountId, account.expiresAt, now, orderId]);
+        await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [randomUUID(), source.actor || source.provider, 'PAYMENT_APPROVED', 'order', orderId, now, JSON.stringify({ provider: source.provider, providerRef: source.providerRef || null, firstPayment, product: 'license-manager' })]);
+        return { ok: true as const, firstPayment, order, license: { compactCode: account.accountId, expiresAt: account.expiresAt }, kind: 'license-manager' as const };
+      }
+
       let license = await licenseService.getByOrderId(orderId, tx);
       if (!license) {
-        const product = await tx.get('SELECT * FROM products WHERE id = ?', [order.productId]);
+        const product = productRow;
         const plan = plansForProduct(product || { price: order.total, testModeEnabled: 1 }).find((p) => p.id === order.plan);
         const days = plan?.days ?? (String(order.licenseType || '').toLowerCase().includes('year') ? 360 : 31);
         const expiresAt = new Date(Date.now() + days * 86_400_000).toISOString();
@@ -251,7 +272,7 @@ export const orderService = {
         [license.compactCode, license.id, license.expiresAt || null, now, orderId]);
       await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [randomUUID(), source.actor || source.provider, 'PAYMENT_APPROVED', 'order', orderId, now, JSON.stringify({ provider: source.provider, providerRef: source.providerRef || null, firstPayment })]);
-      return { ok: true as const, firstPayment, order, license };
+      return { ok: true as const, firstPayment, order, license, kind: 'donasix3' as const };
     });
 
     if (outcome.ok && outcome.firstPayment) {
@@ -265,6 +286,7 @@ export const orderService = {
         expiresAt: outcome.license.expiresAt || null,
         amount: Number(outcome.order.paymentAmount || outcome.order.total || 0),
         provider: source.provider,
+        kind: outcome.kind,
       });
     }
     if (!outcome.ok) return outcome;

@@ -1,320 +1,90 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
+import { KeyRound, LayoutDashboard, LogOut, ShoppingBag, User } from 'lucide-react';
+import { SiteLayout } from '../components/site';
+import { OtpLogin } from '../components/OtpLogin';
 
-interface User {
-  id: string;
-  name: string;
-  email: string;
-  phone?: string;
-  isAdmin?: boolean;
-}
-
-interface License {
-  id: string;
-  licenseId: string;
-  title?: string;
-  organizer?: string;
-  year?: number;
-  environment: string;
-  licenseType: string;
-  status: string;
-  expiresAt?: string;
-  issuedAt: string;
-}
+interface SessionUser { id: string; name: string; phone?: string; isAdmin?: boolean }
+interface License { id: string; licenseId: string; compactCode?: string; title?: string; organizer?: string; licenseType: string; status: string; expiresAt?: string | null; environment: string }
 
 export function AccountPage() {
-  const navigate = useNavigate();
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<SessionUser | null | undefined>(undefined);
   const [licenses, setLicenses] = useState<License[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [editing, setEditing] = useState(false);
-  const [editData, setEditData] = useState<Partial<User> | null>(null);
-  const [message, setMessage] = useState('');
+  const [name, setName] = useState('');
+  const [saved, setSaved] = useState('');
 
-  useEffect(() => {
-    const fetchSession = async () => {
-      try {
-        const token = localStorage.getItem('leonxlab_token');
-        const res = await fetch('/api/auth/me', {
-          credentials: 'include',
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        if (!res.ok) {
-          navigate('/');
-          return;
-        }
-        const data = await res.json();
-        if (data.ok && data.user) {
-          setUser(data.user);
-          setEditData(data.user);
-          if (data.user.id) {
-            const licensesRes = await fetch(`/api/licenses/customer/${data.user.id}`);
-            if (licensesRes.ok) {
-              const licensesData = await licensesRes.json();
-              setLicenses(licensesData || []);
-            }
-          }
-        }
-      } catch (error) {
-        console.error('Failed to fetch session', error);
-        navigate('/');
-      } finally {
-        setLoading(false);
-      }
-    };
+  const load = useCallback(async () => {
+    const response = await fetch('/api/auth/me', { credentials: 'include' });
+    const data = response.ok ? await response.json() : null;
+    if (!data?.user) return setUser(null);
+    setUser(data.user);
+    setName(data.user.name || '');
+    const lic = await fetch(`/api/licenses/customer/${data.user.id}`, { credentials: 'include' });
+    setLicenses(lic.ok ? await lic.json() : []);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
 
-    fetchSession();
-  }, [navigate]);
-
-  const handleLogout = async () => {
-    try {
-      await fetch('/api/auth/logout', { 
-        method: 'POST',
-        credentials: 'include' 
-      });
-      localStorage.removeItem('leonxlab_token');
-      localStorage.removeItem('leonxlab_phone');
-      navigate('/');
-    } catch (error) {
-      console.error('Logout failed', error);
-    }
-  };
-
-  const handleSaveProfile = async () => {
-    if (!user || !editData) return;
-
-    try {
-      const token = localStorage.getItem('leonxlab_token');
-      const res = await fetch('/api/auth/me', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        credentials: 'include',
-        body: JSON.stringify({
-          name: editData.name || 'Not set',
-          phone: editData.phone,
-        }),
-      });
-
-      if (!res.ok) {
-        const err = await res.json();
-        setMessage(`Error: ${err.error}`);
-        return;
-      }
-
-      const data = await res.json();
-      if (data.ok && data.user) {
-        setUser(data.user);
-        if (data.user.phone) localStorage.setItem('leonxlab_phone', data.user.phone);
-        setEditing(false);
-        setMessage('Profile updated successfully');
-        setTimeout(() => setMessage(''), 3000);
-      }
-    } catch (error) {
-      setMessage(`Error: ${error instanceof Error ? error.message : 'Unknown error'}`);
-    }
-  };
-
-  const handleCancel = () => {
-    setEditData(user);
-    setEditing(false);
-    setMessage('');
-  };
-
-  if (loading) {
-    return (
-      <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-        <div className="mx-auto max-w-3xl text-center">
-          <p>Loading...</p>
-        </div>
-      </main>
-    );
+  async function saveName() {
+    const response = await fetch('/api/auth/me', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    setSaved(response.ok ? 'Nama tersimpan' : 'Gagal menyimpan');
+    window.setTimeout(() => setSaved(''), 2500);
   }
 
-  if (!user) {
-    return (
-      <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-        <div className="mx-auto max-w-3xl text-center">
-          <p>Redirecting...</p>
-        </div>
-      </main>
-    );
+  async function logout() {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    localStorage.removeItem('leonxlab_phone');
+    setUser(null);
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-      <div className="mx-auto max-w-3xl rounded-3xl border border-slate-800 bg-slate-900 p-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-cyan-400">Account</p>
-            <h1 className="mt-3 text-3xl font-bold">Customer Portal</h1>
-          </div>
-          <div className="flex gap-3">
-            <button
-              onClick={() => navigate('/')}
-              className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sm font-medium"
-            >
-              Home
-            </button>
-            <button
-              onClick={handleLogout}
-              className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-sm font-medium"
-            >
-              Logout
-            </button>
-          </div>
-        </div>
+    <SiteLayout>
+      <div className="container-page max-w-4xl py-10">
+        {user === undefined && <div className="card h-40 animate-pulse bg-slate-100" />}
+        {user === null && <OtpLogin title="Masuk ke akun Anda" onDone={() => void load()} />}
+        {user && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="text-3xl font-extrabold tracking-tight">Halo, {user.name || 'Pelanggan'}</h1>
+                <p className="text-slate-500">+{String(user.phone || '').replace(/\D/g, '')}</p>
+              </div>
+              <div className="flex gap-2">
+                {user.isAdmin && <a href="/admin" className="btn-dark"><LayoutDashboard className="h-4 w-4" /> Dashboard admin</a>}
+                <button className="btn-outline" onClick={() => void logout()}><LogOut className="h-4 w-4" /> Keluar</button>
+              </div>
+            </div>
 
-        {message && (
-          <div className={`mt-6 p-3 rounded-lg text-sm ${message.startsWith('Error') ? 'bg-red-900/30 text-red-300' : 'bg-green-900/30 text-green-300'}`}>
-            {message}
-          </div>
+            <div className="mt-8 grid gap-6 md:grid-cols-[1fr_320px]">
+              <section className="card p-6">
+                <h2 className="flex items-center gap-2 text-lg font-bold"><KeyRound className="h-5 w-5 text-blue-600" /> Lisensi saya</h2>
+                {licenses.length === 0 ? <p className="mt-4 text-sm text-slate-500">Belum ada lisensi DonasiX3.</p> : (
+                  <ul className="mt-4 divide-y divide-slate-100">
+                    {licenses.map((license) => (
+                      <li key={license.id} className="py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold">{license.title || license.licenseId}</span>
+                          <span className={`badge ${license.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{license.status}</span>
+                        </div>
+                        <div className="mt-1 font-mono text-sm text-slate-700">{license.compactCode || license.licenseId}</div>
+                        <div className="text-xs text-slate-500">{license.licenseType} · {license.expiresAt ? `s.d. ${new Date(license.expiresAt).toLocaleDateString('id-ID')}` : 'tanpa batas'}</div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <div className="space-y-6">
+                <section className="card p-6">
+                  <h2 className="flex items-center gap-2 text-lg font-bold"><User className="h-5 w-5 text-blue-600" /> Profil</h2>
+                  <label className="label mt-4" htmlFor="acc-name">Nama</label>
+                  <input id="acc-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
+                  <button className="btn-primary mt-3 w-full" disabled={!name.trim()} onClick={() => void saveName()}>Simpan</button>
+                  {saved && <p className="mt-2 text-center text-sm text-slate-500">{saved}</p>}
+                </section>
+                <a href="/orders" className="card card-hover flex items-center gap-3 p-5 font-semibold"><ShoppingBag className="h-5 w-5 text-blue-600" /> Riwayat pesanan</a>
+              </div>
+            </div>
+          </>
         )}
-
-        {/* Profile Section */}
-        <div className="mt-8 rounded-2xl border border-slate-700 bg-slate-950 p-6">
-          <div className="flex items-center justify-between mb-6">
-            <h2 className="text-xl font-semibold">Profile Information</h2>
-            <button
-              onClick={() => {
-                if (editing) {
-                  handleCancel();
-                } else {
-                  setEditing(true);
-                }
-              }}
-              className={`px-3 py-1 rounded text-sm font-medium ${
-                editing
-                  ? 'bg-slate-700 hover:bg-slate-600'
-                  : 'bg-cyan-600 hover:bg-cyan-700'
-              }`}
-            >
-              {editing ? 'Cancel' : 'Edit'}
-            </button>
-          </div>
-
-          {editing && editData ? (
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm text-slate-400 mb-2">Name</label>
-                <input
-                  type="text"
-                  value={editData.name || ''}
-                  onChange={(e) => setEditData({ ...editData, name: e.target.value })}
-                  className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm text-slate-400 mb-2">Email</label>
-                <p className="rounded px-3 py-2 text-slate-400">{user.email || 'Not set'}</p>
-              </div>
-              <div>
-                <label className="block text-sm text-slate-400 mb-2">Phone Number</label>
-                <input
-                  type="tel"
-                  value={editData.phone || ''}
-                  onChange={(e) => setEditData({ ...editData, phone: e.target.value })}
-                  placeholder="Not set"
-                  className="w-full bg-slate-800 border border-slate-700 rounded px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-              <div className="flex gap-3 pt-4">
-                <button
-                  onClick={handleSaveProfile}
-                  className="flex-1 px-4 py-2 rounded-lg bg-green-600 hover:bg-green-700 text-sm font-medium"
-                >
-                  Save Changes
-                </button>
-                <button
-                  onClick={handleCancel}
-                  className="flex-1 px-4 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-sm font-medium"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3 text-slate-300">
-              <div>
-                <p className="text-xs text-slate-400 mb-1">Name</p>
-                <p className="text-base">{user.name || '—'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-400 mb-1">Email</p>
-                <p className="text-base">{user.email || '—'}</p>
-              </div>
-              <div>
-                <p className="text-xs text-slate-400 mb-1">Phone Number</p>
-                <p className="text-base">{user.phone || 'Not set'}</p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Licenses Section */}
-        <div className="mt-8 rounded-2xl border border-slate-700 bg-slate-950 p-6">
-          <h2 className="text-xl font-semibold mb-6">License</h2>
-          
-          {licenses && licenses.length > 0 ? (
-            <div className="space-y-3">
-              {licenses.map((license) => (
-                <div key={license.id} className="border border-slate-700 rounded-lg p-4 bg-slate-950/50">
-                  <div className="flex items-start justify-between mb-3">
-                    <div>
-                      <p className="font-semibold text-cyan-300">{license.title || 'DonasiX3'}</p>
-                      <p className="text-xs text-slate-400 mt-1">
-                        ID: {license.licenseId}
-                      </p>
-                    </div>
-                    <span className={`px-2 py-1 rounded text-xs font-medium ${
-                      license.status === 'active'
-                        ? 'bg-green-900/40 text-green-300'
-                        : license.status === 'expired'
-                        ? 'bg-orange-900/40 text-orange-300'
-                        : 'bg-red-900/40 text-red-300'
-                    }`}>
-                      {license.status === 'active' ? '🟢 Active' : license.status === 'expired' ? '🟠 Expired' : '🔴 Revoked'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3 text-sm">
-                    {license.organizer && (
-                      <div>
-                        <p className="text-xs text-slate-400">Organizer</p>
-                        <p className="text-slate-300">{license.organizer}</p>
-                      </div>
-                    )}
-                    {license.year && (
-                      <div>
-                        <p className="text-xs text-slate-400">Year</p>
-                        <p className="text-slate-300">{license.year}</p>
-                      </div>
-                    )}
-                    <div>
-                      <p className="text-xs text-slate-400">Type</p>
-                      <p className="text-slate-300">{license.licenseType}</p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-400">Environment</p>
-                      <p className="text-slate-300 capitalize">{license.environment}</p>
-                    </div>
-                    {license.expiresAt && (
-                      <div className="col-span-2">
-                        <p className="text-xs text-slate-400">Expires</p>
-                        <p className="text-slate-300">{new Date(license.expiresAt).toLocaleDateString()}</p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-slate-400">Active: -</p>
-          )}
-        </div>
       </div>
-    </main>
+    </SiteLayout>
   );
 }

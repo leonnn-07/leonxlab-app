@@ -60,46 +60,46 @@ function Login({ onReady }: { onReady: (session: Session) => void }) {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 px-4 py-10 text-slate-100">
+    <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
       <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-[1fr_380px]">
         <section>
-          <p className="text-xs uppercase tracking-[0.25em] text-cyan-400">DonasiX3 · Input App</p>
+          <p className="text-xs uppercase tracking-[0.25em] text-blue-700">DonasiX3 · Input App</p>
           <h1 className="mt-2 text-3xl font-bold">Pilih Output (acara)</h1>
-          <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-3">
+          <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3">
             <Search className="h-4 w-4 text-slate-500" />
             <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari nama acara, penyelenggara, atau App ID" className="w-full bg-transparent py-3 outline-none" />
           </div>
           <div className="mt-4 space-y-3">
-            {apps.length === 0 && <p className="rounded-xl border border-slate-800 bg-slate-900 p-5 text-slate-400">Tidak ada Output yang aktif. Masukkan App ID secara manual di kanan.</p>}
+            {apps.length === 0 && <p className="rounded-xl border border-slate-200 bg-white p-5 text-slate-500">Tidak ada Output yang aktif. Masukkan App ID secara manual di kanan.</p>}
             {apps.map((app) => (
               <button key={app.appId} onClick={() => { setSelected(app); setManualId(''); }}
-                className={`flex w-full items-center justify-between gap-4 rounded-xl border p-4 text-left transition ${selected?.appId === app.appId ? 'border-cyan-500 bg-cyan-500/10' : 'border-slate-800 bg-slate-900 hover:border-slate-600'}`}>
+                className={`flex w-full items-center justify-between gap-4 rounded-xl border p-4 text-left transition ${selected?.appId === app.appId ? 'border-blue-500 bg-blue-50' : 'border-slate-200 bg-white hover:border-slate-400'}`}>
                 <div>
                   <div className="font-semibold">{app.title || app.appId}</div>
-                  <div className="text-sm text-slate-400">{[app.organizer, app.year].filter(Boolean).join(' · ')}</div>
+                  <div className="text-sm text-slate-500">{[app.organizer, app.year].filter(Boolean).join(' · ')}</div>
                   <div className="mt-1 font-mono text-xs text-slate-500">{app.appId}</div>
                 </div>
-                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${app.online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>{app.online ? '● Online' : '○ Offline'}</span>
+                <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${app.online ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-500'}`}>{app.online ? '● Online' : '○ Offline'}</span>
               </button>
             ))}
           </div>
         </section>
-        <form onSubmit={(e) => void open(e)} className="h-fit space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+        <form onSubmit={(e) => void open(e)} className="h-fit space-y-4 rounded-2xl border border-slate-200 bg-white p-6">
           <h2 className="text-lg font-bold">Masuk</h2>
-          <label className="block text-sm text-slate-400">App ID
+          <label className="block text-sm text-slate-500">App ID
             <input value={selected?.appId || manualId} onChange={(e) => { setSelected(null); setManualId(e.target.value.toUpperCase()); }} placeholder="DX3-XXXXXXXX"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-slate-100 outline-none focus:border-cyan-500" />
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 outline-none focus:border-blue-500" />
           </label>
-          <label className="block text-sm text-slate-400">PIN (dari layar DonasiX3 Output)
+          <label className="block text-sm text-slate-500">PIN (dari layar DonasiX3 Output)
             <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" type="password" autoComplete="off" placeholder="••••••"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 font-mono text-xl tracking-[0.4em] text-slate-100 outline-none focus:border-cyan-500" />
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 font-mono text-xl tracking-[0.4em] text-slate-900 outline-none focus:border-blue-500" />
           </label>
-          <label className="block text-sm text-slate-400">Nama operator (opsional)
+          <label className="block text-sm text-slate-500">Nama operator (opsional)
             <input value={operator} maxLength={30} onChange={(e) => setOperator(e.target.value)} placeholder="Meja 1"
-              className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2.5 text-slate-100 outline-none focus:border-cyan-500" />
+              className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 text-slate-900 outline-none focus:border-blue-500" />
           </label>
-          {error && <p className="rounded-lg border border-red-800 bg-red-950 px-3 py-2 text-sm text-red-300">{error}</p>}
-          <button disabled={busy} className="w-full rounded-lg bg-cyan-500 py-3 font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-50">{busy ? 'Memverifikasi…' : 'Buka Input'}</button>
+          {error && <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          <button disabled={busy} className="w-full rounded-lg bg-blue-600 py-3 font-bold text-white hover:bg-blue-700 disabled:opacity-50">{busy ? 'Memverifikasi…' : 'Buka Input'}</button>
           <p className="text-xs text-slate-500">Data donasi dienkripsi di perangkat ini sebelum dikirim. 5× PIN salah = dikunci 15 menit.</p>
         </form>
       </div>
@@ -250,46 +250,46 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="flex items-center gap-4 border-b border-slate-800 bg-slate-900 px-6 py-3">
+    <main className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="flex items-center gap-4 border-b border-slate-200 bg-white px-6 py-3">
         <div className="min-w-0">
           <div className="truncate font-bold">{session.title}</div>
-          <div className="text-xs text-slate-400">{session.organizer} · <span className="font-mono">{session.appId}</span> · operator {operator}</div>
+          <div className="text-xs text-slate-500">{session.organizer} · <span className="font-mono">{session.appId}</span> · operator {operator}</div>
         </div>
         <span className="flex-1" />
-        <span className={`flex items-center gap-2 text-sm ${online ? 'text-emerald-300' : 'text-amber-300'}`}>{online ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}{online ? 'Tersambung' : 'Menyambung ulang…'}</span>
-        <div className="text-right"><div className="text-xs text-slate-400">{sorted.length} donasi</div><div className="font-bold text-emerald-300">{rupiah(total)}</div></div>
-        <button onClick={onLogout} className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-2 text-sm hover:border-slate-500"><LogOut className="h-4 w-4" />Keluar</button>
+        <span className={`flex items-center gap-2 text-sm ${online ? 'text-emerald-700' : 'text-amber-700'}`}>{online ? <Wifi className="h-4 w-4" /> : <WifiOff className="h-4 w-4" />}{online ? 'Tersambung' : 'Menyambung ulang…'}</span>
+        <div className="text-right"><div className="text-xs text-slate-500">{sorted.length} donasi</div><div className="font-bold text-emerald-700">{rupiah(total)}</div></div>
+        <button onClick={onLogout} className="flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:border-slate-400"><LogOut className="h-4 w-4" />Keluar</button>
       </header>
 
-      <form onSubmit={(e) => void submit(e)} className="grid gap-3 border-b border-slate-800 bg-slate-900/60 px-6 py-4 md:grid-cols-[1fr_1.4fr_1fr_auto]">
+      <form onSubmit={(e) => void submit(e)} className="grid gap-3 border-b border-slate-200 bg-white px-6 py-4 md:grid-cols-[1fr_1.4fr_1fr_auto]">
         <div className="relative">
-          <label className="text-xs text-slate-400">Wilayah</label>
+          <label className="text-xs text-slate-500">Wilayah</label>
           <input ref={regionRef} autoFocus value={region} onChange={(e) => { setRegion(e.target.value); setHighlight(0); setShowSuggest(true); }}
             onFocus={() => setShowSuggest(true)} onBlur={() => window.setTimeout(() => setShowSuggest(false), 150)} onKeyDown={regionKeys}
-            placeholder="ketik: get…" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-lg uppercase outline-none focus:border-cyan-500" />
+            placeholder="ketik: get…" className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-3 text-lg uppercase outline-none focus:border-blue-500" />
           {showSuggest && suggestions.length > 0 && (
-            <div className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-slate-700 bg-slate-900 shadow-xl">
+            <div className="absolute z-10 mt-1 w-full overflow-hidden rounded-lg border border-slate-300 bg-white shadow-xl">
               {suggestions.map((s, i) => (
                 <button type="button" key={s.id} onMouseDown={() => { setRegion(s.name); setShowSuggest(false); }}
-                  className={`block w-full px-3 py-2 text-left ${i === highlight ? 'bg-cyan-500/20 text-cyan-100' : 'hover:bg-slate-800'}`}>{s.name}</button>
+                  className={`block w-full px-3 py-2 text-left ${i === highlight ? 'bg-blue-50 text-blue-700' : 'hover:bg-slate-100'}`}>{s.name}</button>
               ))}
             </div>
           )}
         </div>
         <div>
-          <label className="text-xs text-slate-400">Nama</label>
+          <label className="text-xs text-slate-500">Nama</label>
           <input name="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Budi" maxLength={120}
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-lg outline-none focus:border-cyan-500" />
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-3 text-lg outline-none focus:border-blue-500" />
         </div>
         <div>
-          <label className="text-xs text-slate-400">Nominal {parsed ? <span className="text-emerald-300">· {rupiah(parsed)}</span> : null}</label>
+          <label className="text-xs text-slate-500">Nominal {parsed ? <span className="text-emerald-700">· {rupiah(parsed)}</span> : null}</label>
           <input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="500000 / 500rb"
-            className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-3 text-lg outline-none focus:border-cyan-500" />
+            className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-3 text-lg outline-none focus:border-blue-500" />
         </div>
-        <button disabled={!name.trim() || !parsed} className="self-end rounded-lg bg-cyan-500 px-6 py-3 text-lg font-bold text-slate-950 hover:bg-cyan-400 disabled:opacity-40">Enter ↵</button>
+        <button disabled={!name.trim() || !parsed} className="self-end rounded-lg bg-blue-600 px-6 py-3 text-lg font-bold text-white hover:bg-blue-700 disabled:opacity-40">Enter ↵</button>
       </form>
-      {error && <p className="mx-6 mt-3 rounded-lg border border-red-800 bg-red-950 px-3 py-2 text-sm text-red-300">{error}</p>}
+      {error && <p className="mx-6 mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
       <div className="px-6 py-4">
         <table className="w-full text-left text-sm">
@@ -298,25 +298,25 @@ function Workspace({ session, onLogout }: { session: Session; onLogout: () => vo
           </thead>
           <tbody>
             {sorted.map((row, index) => editing?.id === row.id ? (
-              <tr key={row.id} className="border-t border-slate-800 bg-cyan-500/5">
+              <tr key={row.id} className="border-t border-slate-200 bg-blue-50/50">
                 <td /><td className="py-2 text-slate-500">{index + 1}</td>
-                <td><input value={editing.region} onChange={(e) => setEditing({ ...editing, region: e.target.value })} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1" /></td>
-                <td><input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1" /></td>
-                <td><input value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') void saveEdit(); }} className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-right" /></td>
-                <td /><td className="text-right"><button onClick={() => void saveEdit()} className="rounded bg-cyan-500 px-2 py-1 font-semibold text-slate-950">Simpan</button></td>
+                <td><input value={editing.region} onChange={(e) => setEditing({ ...editing, region: e.target.value })} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1" /></td>
+                <td><input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1" /></td>
+                <td><input value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') void saveEdit(); }} className="w-full rounded border border-slate-300 bg-slate-50 px-2 py-1 text-right" /></td>
+                <td /><td className="text-right"><button onClick={() => void saveEdit()} className="rounded bg-blue-600 px-2 py-1 font-semibold text-white">Simpan</button></td>
               </tr>
             ) : (
               <tr key={row.id} draggable onDragStart={() => setDragId(row.id)} onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e, row.id)}
-                className={`border-t border-slate-800 ${dragId === row.id ? 'opacity-40' : ''} hover:bg-slate-900`}>
-                <td className="cursor-grab text-slate-600"><GripVertical className="h-4 w-4" /></td>
+                className={`border-t border-slate-200 ${dragId === row.id ? 'opacity-40' : ''} hover:bg-white`}>
+                <td className="cursor-grab text-slate-400"><GripVertical className="h-4 w-4" /></td>
                 <td className="py-2 text-slate-500">{index + 1}</td>
-                <td className="text-slate-300">{row.region || '—'}</td>
+                <td className="text-slate-700">{row.region || '—'}</td>
                 <td className="font-semibold">{row.name}</td>
                 <td className="text-right font-semibold tabular-nums">{rupiah(row.amount)}</td>
-                <td className="text-right text-slate-400">{new Date(row.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</td>
+                <td className="text-right text-slate-500">{new Date(row.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</td>
                 <td className="text-right">
-                  <button title="Edit" onClick={() => setEditing({ id: row.id, name: row.name, amount: String(row.amount), region: row.region })} className="p-1 text-slate-400 hover:text-cyan-300"><Pencil className="h-4 w-4" /></button>
-                  <button title="Hapus" onClick={() => void remove(row)} className="p-1 text-slate-400 hover:text-red-300"><Trash2 className="h-4 w-4" /></button>
+                  <button title="Edit" onClick={() => setEditing({ id: row.id, name: row.name, amount: String(row.amount), region: row.region })} className="p-1 text-slate-500 hover:text-blue-700"><Pencil className="h-4 w-4" /></button>
+                  <button title="Hapus" onClick={() => void remove(row)} className="p-1 text-slate-500 hover:text-red-700"><Trash2 className="h-4 w-4" /></button>
                 </td>
               </tr>
             ))}

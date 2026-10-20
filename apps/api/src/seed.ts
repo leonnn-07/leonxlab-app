@@ -23,7 +23,8 @@ export const DEMO_LICENSE = {
 export async function seedDefaultData() {
   const db = getDb();
 
-  await db.run("UPDATE products SET status = 'archived' WHERE slug NOT IN ('donasix3', 'leonxlab-suite', 'license-manager')");
+  // Store sells DonasiX3 and License Manager only (LeonXLab Suite was retired).
+  await db.run("UPDATE products SET status = 'archived' WHERE slug NOT IN ('donasix3', 'license-manager')");
   await db.run('DELETE FROM users WHERE email = ?', ['admin@leonxlab.app']);
 
   const catalog = [
@@ -54,26 +55,15 @@ export async function seedDefaultData() {
       license: { name: 'Event License', durationDays: 365, maxActivations: 3 },
     },
     {
-      slug: 'leonxlab-suite',
-      name: 'LeonXLab Suite',
-      description: 'Operational dashboard for products, customers, licenses, and payment workflows.',
-      category: 'SaaS',
-      platform: 'Web',
-      version: '1.0.0',
-      price: 490000,
-      features: ['Customer portal', 'Order tracking', 'Billing dashboard', 'Audit logs', 'Licensing workflow'],
-      license: { name: 'Business License', durationDays: 365, maxActivations: 5 },
-    },
-    {
       slug: 'license-manager',
       name: 'License Manager',
-      description: 'Secure licensing, activation controls, and product access management for software teams.',
+      description: 'API lisensi siap pakai untuk aplikasi Anda: buat kode lisensi, aktivasi per perangkat, validasi online, dan tanda tangan Ed25519 untuk verifikasi offline.',
       category: 'Utilities',
-      platform: 'Web',
+      platform: 'API',
       version: '1.0.0',
-      price: 290000,
-      features: ['License generation', 'Activation tracking', 'Environment validation', 'Reference codes'],
-      license: { name: 'Utility License', durationDays: 365, maxActivations: 3 },
+      price: 100000,
+      features: ['REST API + dokumentasi lengkap', 'Kode lisensi 5×4 karakter', 'Aktivasi & batas perangkat', 'Validasi online realtime', 'Tanda tangan Ed25519 (verifikasi offline)', 'Cabut / perpanjang lisensi kapan saja'],
+      license: { name: 'Monthly Subscription', durationDays: 30, maxActivations: 1 },
     },
   ];
 

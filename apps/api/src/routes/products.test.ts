@@ -11,11 +11,10 @@ describe('product catalog smoke test', () => {
 
     const rows = await getDb().all<{ slug: string; name: string; price: number; status: string }>('SELECT slug, name, price, status FROM products ORDER BY createdAt ASC');
 
-    expect(rows.length).toBeGreaterThanOrEqual(3);
-    expect(rows.some((product) => product.slug === 'donasix3')).toBe(true);
-    expect(rows.some((product) => product.slug === 'leonxlab-suite')).toBe(true);
-    expect(rows.some((product) => product.slug === 'license-manager')).toBe(true);
-    expect(rows.every((product) => product.price > 0 && product.status === 'published')).toBe(true);
+    const published = rows.filter((product) => product.status === 'published');
+    expect(published.map((product) => product.slug).sort()).toEqual(['donasix3', 'license-manager']);
+    expect(published.every((product) => product.price > 0)).toBe(true);
+    expect(published.find((product) => product.slug === 'license-manager')?.price).toBe(100000);
   });
 
   it('keeps an admin-set price when the seed runs again', async () => {
@@ -31,5 +30,6 @@ describe('product catalog smoke test', () => {
   it('prices plans on the server and only exposes the test plan when enabled', () => {
     expect(plansForProduct({ price: 500000 }).map((p) => [p.id, p.price])).toEqual([['monthly', 500000], ['yearly', 1000000]]);
     expect(plansForProduct({ price: 500000, testModeEnabled: 1 }).some((p) => p.id === 'trial')).toBe(true);
+    expect(plansForProduct({ price: 100000, slug: 'license-manager' }).map((p) => [p.id, p.price, p.days])).toEqual([['monthly', 100000, 30]]);
   });
 });

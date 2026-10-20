@@ -17,6 +17,7 @@ import { downloadRoutes } from './routes/downloads.js';
 import { configRoutes } from './routes/config.js';
 import { paymentRoutes } from './routes/payments.js';
 import { dx3Routes } from './routes/dx3.js';
+import { licenseManagerRoutes } from './routes/licenseManager.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
 
@@ -51,6 +52,8 @@ export function createApp() {
   app.use('/api/orders', orderRoutes);
   app.use('/api/payments', paymentRoutes);
   app.use('/api/dx3', dx3Routes);
+  // License Manager public API (customer apps call this cross-origin with an API key / account id).
+  app.use('/api/lm', cors({ origin: true, credentials: false }), licenseManagerRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/customers', customerRoutes);
   app.use('/api/downloads', downloadRoutes);

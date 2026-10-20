@@ -128,10 +128,17 @@ app.post('/bot/send', requireInternal, async (req, res) => {
 });
 app.post('/bot/notify-license', requireInternal, async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
-  const { orderId, waNumber, customerName, productName, compactCode, expiresAt, amount, provider, orderUrl } = req.body || {};
+  const { orderId, waNumber, customerName, productName, compactCode, expiresAt, amount, provider, orderUrl, kind } = req.body || {};
   const amountText = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(amount || 0));
   const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tanpa batas';
-  const customerText = [
+  const customerText = kind === 'license-manager' ? [
+    '✅ Langganan License Manager aktif',
+    `Account ID: *${compactCode}*`,
+    `Aktif hingga: ${expiry}`,
+    '',
+    `API key & dokumentasi: ${orderUrl}`,
+    'Panduan integrasi: https://leonxlab.app/docs/license-manager',
+  ].join('\n') : [
     `✅ Pembayaran ${productName || 'DonasiX3'} diterima`,
     `Acara: ${customerName || '-'}`,
     '',

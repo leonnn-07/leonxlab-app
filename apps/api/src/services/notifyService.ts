@@ -30,6 +30,6 @@ export function notifyOwnerPaymentProof(input: { orderId: string; customerName: 
   return callBot('/bot/notify-new-payment', { ...input, orderUrl: orderUrl(input.orderId) });
 }
 
-export function notifyLicenseIssued(input: { orderId: string; waNumber?: string | null; customerName: string; productName: string; compactCode: string; expiresAt: string | null; amount: number; provider: string }) {
+export function notifyLicenseIssued(input: { orderId: string; waNumber?: string | null; customerName: string; productName: string; compactCode: string; expiresAt: string | null; amount: number; provider: string; kind?: 'donasix3' | 'license-manager' }) {
   return callBot('/bot/notify-license', { ...input, orderUrl: orderUrl(input.orderId) });
 }

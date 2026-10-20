@@ -336,6 +336,63 @@ const MIGRATIONS: Migration[] = [
       for (const sql of indexes) await db.exec(ddl(db, sql));
     },
   },
+  {
+    id: 3,
+    name: 'license-manager-saas',
+    async up(db) {
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS lm_accounts (
+          id TEXT PRIMARY KEY,
+          accountId TEXT NOT NULL UNIQUE,
+          customerId TEXT,
+          waNumber TEXT,
+          name TEXT,
+          apiKey TEXT NOT NULL UNIQUE,
+          publicKey TEXT NOT NULL,
+          privateKey TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          expiresAt TEXT NOT NULL,
+          lastOrderId TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lm_licenses (
+          id TEXT PRIMARY KEY,
+          accountId TEXT NOT NULL,
+          licenseKey TEXT NOT NULL,
+          product TEXT NOT NULL DEFAULT 'default',
+          customerRef TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          maxActivations INTEGER NOT NULL DEFAULT 1,
+          expiresAt TEXT,
+          metadata TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lm_activations (
+          id TEXT PRIMARY KEY,
+          licenseId TEXT NOT NULL,
+          deviceId TEXT NOT NULL,
+          deviceName TEXT,
+          activatedAt TEXT NOT NULL,
+          lastSeenAt TEXT NOT NULL,
+          deactivatedAt TEXT
+        );
+      `));
+      for (const sql of [
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_lm_licenses_key ON lm_licenses(accountId, licenseKey)',
+        'CREATE INDEX IF NOT EXISTS idx_lm_licenses_account ON lm_licenses(accountId, product)',
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_lm_activations_device ON lm_activations(licenseId, deviceId)',
+        'CREATE INDEX IF NOT EXISTS idx_lm_accounts_wa ON lm_accounts(waNumber)',
+      ]) await db.exec(ddl(db, sql));
+      await addColumnIfMissing(db, 'orders', 'lmAccountId', 'TEXT');
+      // Catalog decision (2026-10): License Manager Rp100.000/bulan, LeonXLab Suite retired.
+      await db.run("UPDATE products SET price = 100000, updatedAt = ? WHERE slug = 'license-manager'", [new Date().toISOString()]);
+      await db.run("UPDATE products SET status = 'archived', updatedAt = ? WHERE slug = 'leonxlab-suite'", [new Date().toISOString()]);
+    },
+  },
 ];
 
 let migrated: Promise<void> | null = null;

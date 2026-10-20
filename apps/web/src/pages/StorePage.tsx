@@ -1,76 +1,52 @@
-import { useEffect, useState } from 'react';
-import { formatCurrency } from '@shared/utils';
-
-type Product = {
-  id: string;
-  slug: string;
-  name: string;
-  category: string;
-  description: string;
-  price: number;
-  screenshots?: string[] | string;
-  platform: string;
-  version: string;
-  status?: string;
-};
+import { useMemo, useState } from 'react';
+import { ArrowRight, BadgeCheck, Search } from 'lucide-react';
+import { PRODUCT_META, ProductIcon, SiteLayout, rupiah, useProducts } from '../components/site';
 
 export function StorePage() {
-  const [products, setProducts] = useState<Product[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    async function loadProducts() {
-      try {
-        const response = await fetch('/api/products');
-        if (!response.ok) throw new Error('Failed to load products');
-        const rows = await response.json();
-        setProducts(rows.filter((product: Product) => product.status !== 'archived'));
-      } catch (error) {
-        console.error(error);
-        setProducts([]);
-      } finally {
-        setLoading(false);
-      }
-    }
-
-    loadProducts();
-  }, []);
-
+  const products = useProducts();
+  const [query, setQuery] = useState('');
+  const filtered = useMemo(
+    () => (products || []).filter((p) => `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(query.toLowerCase())),
+    [products, query],
+  );
   return (
-    <main className="min-h-screen bg-slate-950 px-6 py-10 text-slate-100">
-      <div className="mx-auto max-w-6xl">
-        <header className="mb-8 flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-[0.25em] text-cyan-400">Store</p>
-            <h1 className="mt-2 text-3xl font-bold">Products</h1>
+    <SiteLayout>
+      <section className="border-b border-slate-200 bg-white">
+        <div className="container-page py-10">
+          <div className="eyebrow">Katalog</div>
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight">Produk digital LeonXLab</h1>
+          <p className="mt-2 text-slate-600">Semua produk aktif otomatis setelah pembayaran QRIS.</p>
+          <div className="mt-6 flex max-w-md items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100">
+            <Search className="h-4 w-4 text-slate-400" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari produk" className="w-full bg-transparent py-2.5 outline-none" />
           </div>
-          <a href="/" className="rounded border border-slate-700 px-3 py-2 text-sm">Back home</a>
-        </header>
-
-        {loading ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-slate-300">Loading products...</div>
-        ) : products.length === 0 ? (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900 p-8 text-slate-300">
-            No products available yet. Please check the API seed or product database.
-          </div>
-        ) : (
-          <div className="grid gap-6 md:grid-cols-3">
-            {products.map((product) => (
-              <article key={product.slug} className="rounded-2xl border border-slate-800 bg-slate-900 p-5">
-                <p className="text-xs uppercase tracking-[0.2em] text-cyan-400">{product.category}</p>
-                <h2 className="mt-3 text-2xl font-semibold">{product.name}</h2>
-                <p className="mt-2 text-xs uppercase tracking-[0.12em] text-slate-500">{product.platform} • {product.version}</p>
-                <p className="mt-4 text-sm text-slate-300">{product.description}</p>
-                <p className="mt-2 text-sm font-semibold text-cyan-300">Mulai {formatCurrency(Number(product.price || 0))} / bulan</p>
-                <div className="mt-6 flex items-center justify-between">
-                  <span className="text-xl font-bold text-white">{formatCurrency(product.price)}</span>
-                  <a href={`/products/${product.slug}`} className="rounded bg-cyan-500 px-3 py-2 text-sm font-semibold text-slate-950">View product</a>
+        </div>
+      </section>
+      <section className="container-page py-10">
+        {products === null && <div className="grid gap-6 md:grid-cols-2">{[0, 1].map((i) => <div key={i} className="card h-72 animate-pulse bg-slate-100" />)}</div>}
+        {products && filtered.length === 0 && <div className="card p-10 text-center text-slate-500">Produk tidak ditemukan.</div>}
+        <div className="grid gap-6 md:grid-cols-2">
+          {filtered.map((product) => (
+            <a key={product.id} href={`/products/${product.slug}`} className="card card-hover flex gap-5 p-6">
+              <ProductIcon slug={product.slug} size="lg" />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold">{product.name}</h2>
+                  <span className="badge bg-slate-100 text-slate-600">{product.category}</span>
                 </div>
-              </article>
-            ))}
-          </div>
-        )}
-      </div>
-    </main>
+                <p className="mt-1 text-sm text-slate-600">{PRODUCT_META[product.slug]?.tagline || product.description}</p>
+                <ul className="mt-3 grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
+                  {product.features.slice(0, 4).map((f) => <li key={f} className="flex items-center gap-1.5"><BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" /><span className="truncate">{f}</span></li>)}
+                </ul>
+                <div className="mt-5 flex items-center justify-between">
+                  <div className="text-xl font-extrabold">{rupiah(product.price)}<span className="text-sm font-medium text-slate-500">/bulan</span></div>
+                  <span className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600">Detail <ArrowRight className="h-4 w-4" /></span>
+                </div>
+              </div>
+            </a>
+          ))}
+        </div>
+      </section>
+    </SiteLayout>
   );
 }
