@@ -1,4 +1,4 @@
-import jwt from 'jsonwebtoken';
+jadiimport jwt from 'jsonwebtoken';
 import { config } from '../config.js';
 
 /**
@@ -44,13 +44,13 @@ export function mintCustomToken(uid: string, claims: Record<string, string | num
   const now = Math.floor(Date.now() / 1000);
   return jwt.sign(
     {
-      ...claims,
       iss: sa.client_email,
       sub: sa.client_email,
       aud: FIREBASE_CUSTOM_TOKEN_AUDIENCE,
       iat: now,
       exp: now + 3600,
       uid: uid.slice(0, 128),
+      claims,
     },
     sa.private_key,
     { algorithm: 'RS256' },
