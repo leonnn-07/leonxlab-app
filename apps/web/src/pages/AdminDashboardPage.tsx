@@ -1,4 +1,5 @@
 import React from 'react';
+import { ProductMediaEditor } from '../components/ProductMediaEditor';
 
 function formatIdr(value: number) {
   return new Intl.NumberFormat('id-ID', {
@@ -104,8 +105,7 @@ export function AdminDashboardPage() {
 
   const [products, setProducts] = React.useState<any[]>([]);
   const [creating, setCreating] = React.useState(false);
-  const [newProduct, setNewProduct] = React.useState({ name: '', description: '', category: 'Event Software', platform: 'Windows', version: '1.0.0', price: 0, screenshots: '' });
-  const [productScreenshots, setProductScreenshots] = React.useState<Record<string, string>>({});
+  const [newProduct, setNewProduct] = React.useState({ name: '', description: '', category: 'Event Software', platform: 'Windows', version: '1.0.0', price: 0 });
   const [productPrices, setProductPrices] = React.useState<Record<string, string>>({});
   const [productTestModes, setProductTestModes] = React.useState<Record<string, boolean>>({});
   const [authMode, setAuthMode] = React.useState<'login' | 'register'>('login');
@@ -122,13 +122,6 @@ export function AdminDashboardPage() {
       const data = await readApiResponse(res);
       const visible = data.filter((product: any) => product.status !== 'archived');
       setProducts(visible);
-      setProductScreenshots(Object.fromEntries(visible.map((product: any) => {
-        let screenshots = product.screenshots;
-        if (typeof screenshots === 'string') {
-          try { screenshots = JSON.parse(screenshots); } catch { screenshots = []; }
-        }
-        return [product.id, Array.isArray(screenshots) ? screenshots.join('\n') : ''];
-      })));
       setProductPrices(Object.fromEntries(visible.map((product: any) => [product.id, String(product.price ?? 0)])));
       setProductTestModes(Object.fromEntries(visible.map((product: any) => [product.id, Boolean(product.testModeEnabled)])));
     } catch (e) {
@@ -137,12 +130,11 @@ export function AdminDashboardPage() {
   }, []);
 
   const saveProductSettings = async (productId: string, testModeOverride?: boolean) => {
-    const screenshots = (productScreenshots[productId] || '').split('\n').map((url) => url.trim()).filter(Boolean);
     const testModeEnabled = testModeOverride ?? Boolean(productTestModes[productId]);
     const response = await fetch(`/api/products/${productId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ screenshots, price: Number(productPrices[productId] || 0), testModeEnabled }),
+      body: JSON.stringify({ price: Number(productPrices[productId] || 0), testModeEnabled }),
     });
     if (!response.ok) alert('Failed to save product settings');
     else await loadProducts();
@@ -265,10 +257,10 @@ export function AdminDashboardPage() {
     setCreating(true);
     try {
       const res = await fetch('/api/products', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...newProduct, price: Number(newProduct.price), screenshots: newProduct.screenshots.split('\n').map((url) => url.trim()).filter(Boolean) })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...newProduct, price: Number(newProduct.price), screenshots: [] })
       });
       if (!res.ok) throw new Error('Failed');
-      setNewProduct({ name: '', description: '', category: 'Event Software', platform: 'Windows', version: '1.0.0', price: 0, screenshots: '' });
+      setNewProduct({ name: '', description: '', category: 'Event Software', platform: 'Windows', version: '1.0.0', price: 0 });
       await loadProducts();
     } catch (e) {
       alert('Failed to create product');
@@ -586,12 +578,7 @@ export function AdminDashboardPage() {
                       <div className="font-mono text-sm">{Number(p.price).toLocaleString('id-ID')} {p.currency}</div>
                     </div>
                   </div>
-                    <textarea
-                      value={productScreenshots[p.id] || ''}
-                      onChange={(e) => setProductScreenshots((current) => ({ ...current, [p.id]: e.target.value }))}
-                      placeholder="Screenshot URLs, one per line"
-                      className="mt-3 w-full rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
-                    />
+                    <ProductMediaEditor product={p} onChanged={() => void loadProducts()} />
                     <label className="mt-3 block text-xs text-slate-500">Harga dasar bulanan (IDR)</label>
                     <input
                       type="number"
@@ -600,7 +587,7 @@ export function AdminDashboardPage() {
                       onChange={(e) => setProductPrices((current) => ({ ...current, [p.id]: e.target.value }))}
                       className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm text-slate-800"
                     />
-                    <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-blue-600 px-3 py-1 text-xs text-slate-900">Simpan harga & media</button>
+                    <button onClick={() => void saveProductSettings(p.id)} className="mt-2 rounded bg-blue-600 px-3 py-1 text-xs text-slate-900">Simpan harga</button>
                     <div className="mt-4 flex items-center justify-between gap-3 rounded border border-amber-500/30 bg-amber-500/10 p-3">
                       <label className="flex items-center gap-2 text-sm text-slate-800">
                       <input type="checkbox" checked={Boolean(productTestModes[p.id])} onChange={(e) => setProductTestModes((current) => ({ ...current, [p.id]: e.target.checked }))} />
@@ -633,7 +620,6 @@ export function AdminDashboardPage() {
                   <option>Utilities</option>
                 </select>
                 <textarea placeholder="Description" value={newProduct.description} onChange={(e) => setNewProduct((s) => ({ ...s, description: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
-                <textarea placeholder="Screenshot URLs, one per line" value={newProduct.screenshots} onChange={(e) => setNewProduct((s) => ({ ...s, screenshots: e.target.value }))} className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-800" />
                 <div className="flex justify-end">
                   <button onClick={createProduct} disabled={creating} className="rounded bg-blue-600 px-3 py-1.5 text-sm text-slate-900">{creating ? 'Creating...' : 'Create'}</button>
                 </div>

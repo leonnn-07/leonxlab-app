@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { KeyRound, LayoutDashboard, LogOut, ShoppingBag, User } from 'lucide-react';
 import { SiteLayout } from '../components/site';
 import { OtpLogin } from '../components/OtpLogin';
 
@@ -44,18 +43,18 @@ export function AccountPage() {
           <>
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h1 className="text-3xl font-extrabold tracking-tight">Halo, {user.name || 'Pelanggan'}</h1>
+                <h1 className="text-2xl font-semibold">Halo, {user.name || 'Pelanggan'}</h1>
                 <p className="text-slate-500">+{String(user.phone || '').replace(/\D/g, '')}</p>
               </div>
               <div className="flex gap-2">
-                {user.isAdmin && <a href="/admin" className="btn-dark"><LayoutDashboard className="h-4 w-4" /> Dashboard admin</a>}
-                <button className="btn-outline" onClick={() => void logout()}><LogOut className="h-4 w-4" /> Keluar</button>
+                {user.isAdmin && <a href="/admin" className="btn-dark">Dashboard admin</a>}
+                <button className="btn-outline" onClick={() => void logout()}>Keluar</button>
               </div>
             </div>
 
             <div className="mt-8 grid gap-6 md:grid-cols-[1fr_320px]">
               <section className="card p-6">
-                <h2 className="flex items-center gap-2 text-lg font-bold"><KeyRound className="h-5 w-5 text-blue-600" /> Lisensi saya</h2>
+                <h2 className="text-base font-semibold">Lisensi saya</h2>
                 {licenses.length === 0 ? <p className="mt-4 text-sm text-slate-500">Belum ada lisensi DonasiX3.</p> : (
                   <ul className="mt-4 divide-y divide-slate-100">
                     {licenses.map((license) => (
@@ -73,13 +72,13 @@ export function AccountPage() {
               </section>
               <div className="space-y-6">
                 <section className="card p-6">
-                  <h2 className="flex items-center gap-2 text-lg font-bold"><User className="h-5 w-5 text-blue-600" /> Profil</h2>
+                  <h2 className="text-base font-semibold">Profil</h2>
                   <label className="label mt-4" htmlFor="acc-name">Nama</label>
                   <input id="acc-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
                   <button className="btn-primary mt-3 w-full" disabled={!name.trim()} onClick={() => void saveName()}>Simpan</button>
                   {saved && <p className="mt-2 text-center text-sm text-slate-500">{saved}</p>}
                 </section>
-                <a href="/orders" className="card card-hover flex items-center gap-3 p-5 font-semibold"><ShoppingBag className="h-5 w-5 text-blue-600" /> Riwayat pesanan</a>
+                <a href="/orders" className="card card-hover flex items-center gap-3 p-5 font-semibold">Riwayat pesanan</a>
               </div>
             </div>
           </>

@@ -11,7 +11,8 @@ const localDir = path.resolve(process.cwd(), 'data', 'payment-proofs');
 let bucketReady: Promise<void> | null = null;
 
 export function isSupabaseStorageConfigured() {
-  return Boolean(config.supabaseUrl && config.supabaseServiceRoleKey);
+  // Tests always use local disk, even when a developer .env points at the production project.
+  return process.env.NODE_ENV !== 'test' && Boolean(config.supabaseUrl && config.supabaseServiceRoleKey);
 }
 
 function supabaseHeaders(extra: Record<string, string> = {}) {
@@ -74,4 +75,99 @@ export async function resolveProof(stored: string): Promise<{ redirect: string }
   if (/^https?:\/\//.test(stored)) return { redirect: stored };
   const file = path.join(localDir, path.basename(localName));
   return fs.existsSync(file) ? { file } : null;
+}
+
+// ── Public assets (product icons/screenshots) and release files ─────────────
+
+const publicBuckets = new Map<string, Promise<void>>();
+
+/** Creates a public-read bucket once (product media, release installers). */
+async function ensurePublicBucket(bucket: string) {
+  if (!publicBuckets.has(bucket)) {
+    publicBuckets.set(bucket, (async () => {
+      const response = await fetch(`${config.supabaseUrl}/storage/v1/bucket/${bucket}`, { headers: supabaseHeaders() });
+      if (response.ok) return;
+      const create = await fetch(`${config.supabaseUrl}/storage/v1/bucket`, {
+        method: 'POST',
+        headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
+        // Release installers follow the project's global upload limit (Supabase plan); images are capped at 5 MB.
+        body: JSON.stringify({ id: bucket, name: bucket, public: true, ...(bucket === 'product-media' ? { file_size_limit: 5 * 1024 * 1024 } : {}) }),
+      });
+      if (!create.ok && create.status !== 409) throw new Error(`Supabase bucket ${bucket}: HTTP ${create.status} ${await create.text()}`);
+    })().catch((error) => {
+      publicBuckets.delete(bucket);
+      throw error;
+    }));
+  }
+  return publicBuckets.get(bucket);
+}
+
+export const localPublicDir = path.resolve(process.env.LOCAL_PUBLIC_DIR || path.join(process.cwd(), 'data', 'public'));
+
+export function publicUrl(bucket: string, objectPath: string) {
+  return isSupabaseStorageConfigured()
+    ? `${config.supabaseUrl}/storage/v1/object/public/${bucket}/${objectPath}`
+    : `/api/media/${bucket}/${objectPath}`;
+}
+
+/** Stores a small public file (≤ 5 MB images) and returns its public URL. */
+export async function savePublicFile(bucket: string, objectPath: string, contentType: string, data: Buffer) {
+  if (isSupabaseStorageConfigured()) {
+    await ensurePublicBucket(bucket);
+    const response = await fetch(`${config.supabaseUrl}/storage/v1/object/${bucket}/${objectPath}`, {
+      method: 'POST',
+      headers: supabaseHeaders({ 'Content-Type': contentType, 'x-upsert': 'true' }),
+      body: new Uint8Array(data),
+    });
+    if (!response.ok) throw new Error(`Upload gagal: HTTP ${response.status} ${(await response.text()).slice(0, 200)}`);
+  } else {
+    const file = path.join(localPublicDir, bucket, objectPath);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, data);
+  }
+  return publicUrl(bucket, objectPath);
+}
+
+export async function deletePublicFile(bucket: string, objectPath: string) {
+  if (isSupabaseStorageConfigured()) {
+    await fetch(`${config.supabaseUrl}/storage/v1/object/${bucket}`, {
+      method: 'DELETE',
+      headers: supabaseHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prefixes: [objectPath] }),
+    }).catch(() => undefined);
+  } else {
+    fs.rmSync(path.join(localPublicDir, bucket, objectPath), { force: true });
+  }
+}
+
+/**
+ * Large uploads go straight from the customer to Supabase Storage with a one-time signed URL, so
+ * installers never pass through (or time out on) the Heroku dyno.
+ */
+export async function signedUploadUrl(bucket: string, objectPath: string) {
+  if (!isSupabaseStorageConfigured()) return null;
+  await ensurePublicBucket(bucket);
+  const response = await fetch(`${config.supabaseUrl}/storage/v1/object/upload/sign/${bucket}/${objectPath}`, {
+    method: 'POST',
+    headers: supabaseHeaders({ 'Content-Type': 'application/json', 'x-upsert': 'true' }),
+    body: '{}',
+  });
+  if (!response.ok) throw new Error(`Signed upload URL gagal: HTTP ${response.status}`);
+  const body = await response.json() as { url?: string };
+  if (!body.url) throw new Error('Signed upload URL kosong');
+  return `${config.supabaseUrl}/storage/v1${body.url.startsWith('/') ? '' : '/'}${body.url}`;
+}
+
+/** Size of a stored public object (null when missing). */
+export async function publicObjectSize(bucket: string, objectPath: string) {
+  if (isSupabaseStorageConfigured()) {
+    const response = await fetch(publicUrl(bucket, objectPath), { method: 'HEAD' });
+    if (!response.ok) return null;
+    return Number(response.headers.get('content-length') || 0);
+  }
+  try {
+    return fs.statSync(path.join(localPublicDir, bucket, objectPath)).size;
+  } catch {
+    return null;
+  }
 }

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { MessageCircle } from 'lucide-react';
 
 /** WhatsApp OTP sign-in (creates the account on first use). */
 export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: () => void; title?: string }) {
@@ -47,7 +46,6 @@ export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: 
 
   return (
     <form onSubmit={(e) => { e.preventDefault(); void (sent ? verify() : request()); }} className="card mx-auto max-w-md p-6 sm:p-8">
-      <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600"><MessageCircle className="h-6 w-6" /></span>
       <h1 className="mt-4 text-2xl font-extrabold">{title}</h1>
       <p className="mt-1 text-sm text-slate-600">Gunakan nomor WhatsApp yang dipakai saat membeli.</p>
       <div className="mt-6 space-y-3">

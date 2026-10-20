@@ -23,6 +23,7 @@ orderRoutes.post('/checkout', checkoutLimiter, asyncRoute(async (req, res) => {
     organizer: z.string().trim().min(2).max(160),
     waNumber: z.string().min(8).max(20),
     customerName: z.string().trim().max(120).optional(),
+    renewRef: z.string().regex(/^rh_[0-9a-f]{12}$/).optional(),
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ ok: false, error: 'Lengkapi semua data pesanan dengan benar' });
   const result = await orderService.checkout(parsed.data);

@@ -11,6 +11,10 @@ import { OrdersPage } from './pages/OrdersPage';
 import { OrderDetailPage } from './pages/OrderDetailPage';
 import { InputPage } from './pages/InputPage';
 import { LicenseManagerDocsPage } from './pages/LicenseManagerDocsPage';
+import { ReleaseHubDocsPage } from './pages/ReleaseHubDocsPage';
+import { ReleaseHubConsolePage } from './pages/ReleaseHubConsolePage';
+import { StatusPage } from './pages/StatusPage';
+import { WhatsAppSetupPage } from './pages/WhatsAppSetupPage';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -27,7 +31,12 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/admin" element={<AdminDashboardPage />} />
         <Route path="/input" element={<InputPage />} />
         <Route path="/docs/license-manager" element={<LicenseManagerDocsPage />} />
+        <Route path="/docs/releasehub" element={<ReleaseHubDocsPage />} />
         <Route path="/docs" element={<Navigate to="/docs/license-manager" replace />} />
+        <Route path="/console/releasehub" element={<ReleaseHubConsolePage />} />
+        <Route path="/status" element={<StatusPage />} />
+        <Route path="/whatsapp-setup" element={<WhatsAppSetupPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   </React.StrictMode>,

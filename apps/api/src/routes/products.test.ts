@@ -12,7 +12,7 @@ describe('product catalog smoke test', () => {
     const rows = await getDb().all<{ slug: string; name: string; price: number; status: string }>('SELECT slug, name, price, status FROM products ORDER BY createdAt ASC');
 
     const published = rows.filter((product) => product.status === 'published');
-    expect(published.map((product) => product.slug).sort()).toEqual(['donasix3', 'license-manager']);
+    expect(published.map((product) => product.slug).sort()).toEqual(['donasix3', 'license-manager', 'releasehub']);
     expect(published.every((product) => product.price > 0)).toBe(true);
     expect(published.find((product) => product.slug === 'license-manager')?.price).toBe(100000);
   });

@@ -2,37 +2,48 @@
 @tailwind components;
 @tailwind utilities;
 
-/* LeonXLab storefront — bright digital e-commerce. */
+/* LeonXLab store — Windows 11 / Microsoft Store visual language: mica-grey page, white 8px
+   surfaces with hairline borders, one accent colour, Segoe UI type. */
 :root {
-  --ink: #0f172a;
-  --muted: #64748b;
-  --line: #e2e8f0;
-  --brand: #2563eb;
-  --brand-ink: #1d4ed8;
+  --ink: #1b1b1b;
+  --ink-2: #5d5d5d;
+  --ink-3: #8a8a8a;
+  --line: #e5e5e5;
+  --line-strong: #d1d1d1;
+  --accent: #005fb8;
+  --accent-hover: #1a6ec2;
+  --accent-press: #004c94;
   --surface: #ffffff;
-  --page: #f6f8fc;
+  --page: #f3f3f3;
+  --brand-navy: #141f31;
+  --brand-cyan: #2cc3e6;
   color-scheme: light;
-  font-family: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
 }
 
 html, body, #root { margin: 0; min-height: 100%; background: var(--page); color: var(--ink); }
-body { -webkit-font-smoothing: antialiased; }
+body { -webkit-font-smoothing: antialiased; font-size: 14px; line-height: 1.45; }
 a { color: inherit; text-decoration: none; }
 * { box-sizing: border-box; }
+h1, h2, h3 { font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; }
+::selection { background: #cce4f7; }
 
 @layer components {
-  .container-page { @apply mx-auto w-full max-w-6xl px-4 sm:px-6; }
-  .card { @apply rounded-2xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)]; }
-  .card-hover { @apply transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-[0_12px_32px_-12px_rgba(37,99,235,0.25)]; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50; }
-  .btn-primary { @apply btn bg-blue-600 text-white shadow-sm hover:bg-blue-700; }
-  .btn-dark { @apply btn bg-slate-900 text-white hover:bg-slate-800; }
-  .btn-outline { @apply btn border border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50; }
-  .btn-ghost { @apply btn text-slate-600 hover:bg-slate-100 hover:text-slate-900; }
-  .btn-lg { @apply px-6 py-3.5 text-base; }
-  .input { @apply w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-[15px] text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100; }
-  .label { @apply mb-1.5 block text-sm font-medium text-slate-700; }
-  .badge { @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold; }
-  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.14em] text-blue-600; }
-  .code { @apply rounded-xl bg-slate-900 p-4 font-mono text-[13px] leading-relaxed text-slate-100; }
+  .container-page { @apply mx-auto w-full max-w-[1240px] px-4 sm:px-8; }
+  .card { @apply rounded-lg border border-[color:var(--line)] bg-white; }
+  .card-hover { @apply transition-colors hover:border-[color:var(--line-strong)] hover:bg-[#fbfbfb]; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded px-4 py-[7px] text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-[color:var(--accent)] text-white hover:bg-[color:var(--accent-hover)] active:bg-[color:var(--accent-press)]; }
+  .btn-dark { @apply btn bg-[#1b1b1b] text-white hover:bg-[#333]; }
+  .btn-outline { @apply btn border border-[color:var(--line-strong)] bg-white font-normal text-[color:var(--ink)] hover:bg-[#f9f9f9] active:bg-[#f0f0f0]; }
+  .btn-ghost { @apply btn font-normal text-[color:var(--ink)] hover:bg-black/[0.04]; }
+  .btn-lg { @apply px-6 py-2.5 text-[15px]; }
+  .input { @apply w-full rounded border border-[color:var(--line-strong)] border-b-[#8a8a8a] bg-white px-3 py-[7px] text-sm text-[color:var(--ink)] outline-none transition placeholder:text-[color:var(--ink-3)] focus:border-b-2 focus:border-b-[color:var(--accent)]; }
+  .label { @apply mb-1 block text-[13px] font-semibold text-[color:var(--ink)]; }
+  .badge { @apply inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-2)]; }
+  .code { @apply rounded-lg bg-[#1e1e1e] p-4 font-mono text-[13px] leading-relaxed text-[#d4d4d4]; }
+  .muted { @apply text-[color:var(--ink-2)]; }
+  .link { @apply text-[color:var(--accent)] hover:underline; }
+  .section-title { @apply text-xl font-semibold tracking-tight; }
 }

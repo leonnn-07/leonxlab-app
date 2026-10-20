@@ -6,6 +6,7 @@ import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASI
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
 import { lmService } from './lmService.js';
+import { rhService } from './rhService.js';
 
 export type PlanId = 'monthly' | 'yearly' | 'trial';
 export type Plan = { id: PlanId; label: string; days: number; price: number; trial: boolean };
@@ -15,8 +16,8 @@ const TEST_PLAN_PRICE = Number(process.env.TEST_PLAN_PRICE || PAKASIR_LIMITS.qri
 /** Server-side price list. The browser only chooses a plan id; it never sends a price. */
 export function plansForProduct(product: { price: number; slug?: string; testModeEnabled?: number | boolean }): Plan[] {
   const monthly = Math.max(1, Math.round(Number(product.price || 0)));
-  // License Manager is a monthly subscription; DonasiX3 offers a monthly and a yearly event license.
-  const plans: Plan[] = product.slug === 'license-manager'
+  // License Manager and ReleaseHub are monthly subscriptions; DonasiX3 offers a monthly and a yearly event license.
+  const plans: Plan[] = product.slug === 'license-manager' || product.slug === 'releasehub'
     ? [{ id: 'monthly', label: '1 Bulan', days: 30, price: monthly, trial: false }]
     : [
       { id: 'monthly', label: '1 Bulan', days: 31, price: monthly, trial: false },
@@ -119,7 +120,7 @@ export const orderService = {
     return getDb().get("SELECT * FROM products WHERE slug = ? AND status = 'published'", [slug]);
   },
 
-  async checkout(input: { productSlug: string; plan: PlanId; title: string; organizer: string; waNumber: string; customerName?: string }) {
+  async checkout(input: { productSlug: string; plan: PlanId; title: string; organizer: string; waNumber: string; customerName?: string; renewRef?: string }) {
     const db = getDb();
     const product = await this.getProductBySlug(input.productSlug);
     if (!product) return { ok: false as const, status: 404, error: 'Produk tidak ditemukan' };
@@ -127,6 +128,13 @@ export const orderService = {
     if (!plan) return { ok: false as const, status: 400, error: 'Paket lisensi tidak tersedia' };
     const waNumber = normalizeWa(input.waNumber);
     if (!/^62\d{8,13}$/.test(waNumber)) return { ok: false as const, status: 400, error: 'Nomor WhatsApp tidak valid' };
+    let renewRef: string | null = null;
+    if (input.renewRef && product.slug === 'releasehub') {
+      // Renewal of an existing ReleaseHub project (1 purchase = 1 project; renewals extend, not add).
+      const project = await rhService.byProjectId(input.renewRef);
+      if (!project) return { ok: false as const, status: 404, error: 'Project ID untuk perpanjangan tidak ditemukan' };
+      renewRef = project.projectId;
+    }
 
     const now = new Date().toISOString();
     const email = `${waNumber}@wa.leonxlab.app`;
@@ -154,10 +162,10 @@ export const orderService = {
       plan: plan.id,
     };
     await db.run(
-      `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, plan, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, plan, renewRef, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [order.id, order.customerId, order.productId, order.status, order.total, order.currency, order.dx3Code, order.title, order.organizer,
-        order.waNumber, order.year, order.licenseType, order.plan, now, now],
+        order.waNumber, order.year, order.licenseType, order.plan, renewRef, now, now],
     );
 
     let fallbackReason: string | null = null;
@@ -196,15 +204,16 @@ export const orderService = {
     const db = getDb();
     const order = await db.get(
       `SELECT o.id, o.status, o.title, o.organizer, o.year, o.total, o.currency, o.dx3Code, o.licenseCode, o.licenseExpiresAt, o.licenseType,
-              o.plan, o.paymentProvider, o.paymentAmount, o.paymentExpiresAt, o.proofUrl, o.createdAt, o.paidAt, o.lmAccountId,
-              p.name AS productName, p.slug AS productSlug
+              o.plan, o.paymentProvider, o.paymentAmount, o.paymentExpiresAt, o.proofUrl, o.createdAt, o.paidAt, o.lmAccountId, o.rhProjectId,
+              p.name AS productName, p.slug AS productSlug, p.icon AS productIcon
        FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE o.id = ?`, [orderId]);
     if (!order) return null;
-    const license = order.licenseCode && order.productSlug !== 'license-manager' ? await licenseService.getByOrderId(orderId) : null;
-    const { lmAccountId, ...rest } = order;
+    const license = order.licenseCode && order.productSlug === 'donasix3' ? await licenseService.getByOrderId(orderId) : null;
+    const { lmAccountId, rhProjectId, ...rest } = order;
     return {
       ...rest,
       licenseManager: lmAccountId && order.status === 'PAID' ? await lmService.ownerView(lmAccountId) : null,
+      releaseHub: rhProjectId && order.status === 'PAID' ? await rhService.ownerView(rhProjectId) : null,
       proofUrl: order.proofUrl ? `/api/orders/${order.id}/proof` : null,
       offlineLicenseCode: license?.offlineLicenseCode || null,
       payment: order.status === 'WAITING_PAYMENT' ? await this.currentPayment(orderId) : null,
@@ -246,6 +255,19 @@ export const orderService = {
         await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
           [randomUUID(), source.actor || source.provider, 'PAYMENT_APPROVED', 'order', orderId, now, JSON.stringify({ provider: source.provider, providerRef: source.providerRef || null, firstPayment, product: 'license-manager' })]);
         return { ok: true as const, firstPayment, order, license: { compactCode: account.accountId, expiresAt: account.expiresAt }, kind: 'license-manager' as const };
+      }
+
+      if (productRow?.slug === 'releasehub') {
+        // ReleaseHub subscription: one purchase = one project (renewal orders extend the referenced project).
+        const plan = plansForProduct(productRow).find((p) => p.id === order.plan);
+        const project = order.rhProjectId
+          ? await tx.get('SELECT * FROM rh_projects WHERE projectId = ?', [order.rhProjectId])
+          : await rhService.provision({ orderId, customerId: order.customerId, waNumber: order.waNumber, name: order.title, days: plan?.days ?? 30, renewRef: order.renewRef }, tx);
+        await tx.run('UPDATE orders SET rhProjectId = ?, licenseCode = ?, licenseExpiresAt = ?, updatedAt = ? WHERE id = ?',
+          [project.projectId, project.projectId, project.expiresAt, now, orderId]);
+        await tx.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          [randomUUID(), source.actor || source.provider, 'PAYMENT_APPROVED', 'order', orderId, now, JSON.stringify({ provider: source.provider, providerRef: source.providerRef || null, firstPayment, product: 'releasehub', renewRef: order.renewRef || null })]);
+        return { ok: true as const, firstPayment, order, license: { compactCode: project.projectId, expiresAt: project.expiresAt }, kind: 'releasehub' as const };
       }
 
       let license = await licenseService.getByOrderId(orderId, tx);

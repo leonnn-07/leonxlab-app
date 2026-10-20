@@ -1,52 +1,47 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, BadgeCheck, Search } from 'lucide-react';
-import { PRODUCT_META, ProductIcon, SiteLayout, rupiah, useProducts } from '../components/site';
+import { SiteLayout, isSubscription, useProducts } from '../components/site';
+import { ProductTile } from './HomePage';
+
+const FILTERS = [
+  { id: 'semua', label: 'Semua' },
+  { id: 'aplikasi', label: 'Aplikasi' },
+  { id: 'developer', label: 'Layanan developer' },
+] as const;
 
 export function StorePage() {
   const products = useProducts();
-  const [query, setQuery] = useState('');
-  const filtered = useMemo(
-    () => (products || []).filter((p) => `${p.name} ${p.description} ${p.category}`.toLowerCase().includes(query.toLowerCase())),
-    [products, query],
-  );
+  const params = new URLSearchParams(window.location.search);
+  const query = (params.get('q') || '').trim().toLowerCase();
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>(() => (params.get('kategori') === 'developer' ? 'developer' : 'semua'));
+  const filtered = useMemo(() => (products || []).filter((p) => {
+    if (filter === 'aplikasi' && isSubscription(p)) return false;
+    if (filter === 'developer' && !isSubscription(p)) return false;
+    return !query || `${p.name} ${p.tagline} ${p.description} ${p.category}`.toLowerCase().includes(query);
+  }), [products, filter, query]);
+
   return (
     <SiteLayout>
-      <section className="border-b border-slate-200 bg-white">
-        <div className="container-page py-10">
-          <div className="eyebrow">Katalog</div>
-          <h1 className="mt-2 text-3xl font-extrabold tracking-tight">Produk digital LeonXLab</h1>
-          <p className="mt-2 text-slate-600">Semua produk aktif otomatis setelah pembayaran QRIS.</p>
-          <div className="mt-6 flex max-w-md items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 focus-within:border-blue-500 focus-within:ring-4 focus-within:ring-blue-100">
-            <Search className="h-4 w-4 text-slate-400" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Cari produk" className="w-full bg-transparent py-2.5 outline-none" />
-          </div>
-        </div>
-      </section>
-      <section className="container-page py-10">
-        {products === null && <div className="grid gap-6 md:grid-cols-2">{[0, 1].map((i) => <div key={i} className="card h-72 animate-pulse bg-slate-100" />)}</div>}
-        {products && filtered.length === 0 && <div className="card p-10 text-center text-slate-500">Produk tidak ditemukan.</div>}
-        <div className="grid gap-6 md:grid-cols-2">
-          {filtered.map((product) => (
-            <a key={product.id} href={`/products/${product.slug}`} className="card card-hover flex gap-5 p-6">
-              <ProductIcon slug={product.slug} size="lg" />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-bold">{product.name}</h2>
-                  <span className="badge bg-slate-100 text-slate-600">{product.category}</span>
-                </div>
-                <p className="mt-1 text-sm text-slate-600">{PRODUCT_META[product.slug]?.tagline || product.description}</p>
-                <ul className="mt-3 grid gap-1 text-sm text-slate-600 sm:grid-cols-2">
-                  {product.features.slice(0, 4).map((f) => <li key={f} className="flex items-center gap-1.5"><BadgeCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" /><span className="truncate">{f}</span></li>)}
-                </ul>
-                <div className="mt-5 flex items-center justify-between">
-                  <div className="text-xl font-extrabold">{rupiah(product.price)}<span className="text-sm font-medium text-slate-500">/bulan</span></div>
-                  <span className="inline-flex items-center gap-1 text-sm font-semibold text-blue-600">Detail <ArrowRight className="h-4 w-4" /></span>
-                </div>
-              </div>
-            </a>
+      <div className="container-page py-8">
+        <h1 className="text-2xl font-semibold">{query ? `Hasil untuk "${params.get('q')}"` : 'Aplikasi'}</h1>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {FILTERS.map((item) => (
+            <button key={item.id} type="button" onClick={() => setFilter(item.id)}
+              className={`rounded-full border px-3.5 py-1 text-[13px] transition-colors ${filter === item.id ? 'border-[color:var(--accent)] bg-[color:var(--accent)] text-white' : 'border-[color:var(--line-strong)] bg-white hover:bg-[#f9f9f9]'}`}>
+              {item.label}
+            </button>
           ))}
         </div>
-      </section>
+        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {products === null && [0, 1, 2].map((i) => <div key={i} className="h-60 animate-pulse rounded-lg bg-[#e6e6e6]" />)}
+          {filtered.map((product) => <ProductTile key={product.id} product={product} />)}
+        </div>
+        {products && filtered.length === 0 && (
+          <div className="card mt-2 p-10 text-center">
+            <div className="font-semibold">Tidak ada yang cocok</div>
+            <p className="mt-1 text-[13px] text-[color:var(--ink-2)]">Coba kata kunci lain atau <a href="/store" className="link">lihat semua aplikasi</a>.</p>
+          </div>
+        )}
+      </div>
     </SiteLayout>
   );
 }

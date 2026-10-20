@@ -6,16 +6,20 @@ import { slugify } from '@shared/utils';
 import { seedDefaultData } from '../seed.js';
 import { asyncRoute, requireAdmin } from '../middleware/auth.js';
 import { plansForProduct } from '../services/orderService.js';
+import { deletePublicFile, savePublicFile } from '../services/storageService.js';
 
 export const productRoutes = Router();
 
+const MediaUrl = z.string().max(600).refine((v) => /^https:\/\//.test(v) || v.startsWith('/api/media/'), 'URL gambar tidak valid');
+const IMAGE = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/;
+
 productRoutes.get('/', asyncRoute(async (_req, res) => {
   const db = getDb();
-  let rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY createdAt DESC");
+  let rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY sortOrder ASC, createdAt ASC");
   if (!rows.length) {
     try {
       await seedDefaultData();
-      rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY createdAt DESC");
+      rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY sortOrder ASC, createdAt ASC");
     } catch (error) {
       console.error('[products] Failed to self-heal product seed:', error);
     }
@@ -66,8 +70,14 @@ productRoutes.patch('/:id', requireAdmin, asyncRoute(async (req, res) => {
     price: z.number().nonnegative().optional(),
     status: z.enum(['draft', 'published', 'archived']).optional(),
     features: z.array(z.string()).optional(),
-    screenshots: z.array(z.string().url()).optional(),
+    screenshots: z.array(MediaUrl).max(12).optional(),
     testModeEnabled: z.boolean().optional(),
+    tagline: z.string().max(120).optional(),
+    publisher: z.string().max(80).optional(),
+    version: z.string().max(40).optional(),
+    platform: z.string().max(60).optional(),
+    sortOrder: z.number().int().min(0).max(1000).optional(),
+    icon: MediaUrl.nullable().optional(),
   }).safeParse(req.body);
   if (!parsed.success || Object.keys(parsed.data).length === 0) return res.status(400).json({ error: 'Invalid product update' });
   const fields: string[] = [];
@@ -80,5 +90,45 @@ productRoutes.patch('/:id', requireAdmin, asyncRoute(async (req, res) => {
   values.push(new Date().toISOString(), req.params.id);
   const result = await getDb().run(`UPDATE products SET ${fields.join(', ')} WHERE id = ?`, values);
   if (!result.changes) return res.status(404).json({ error: 'Product not found' });
+  return res.json({ ok: true });
+}));
+
+/** Admin: upload a product icon or a screenshot (PNG/JPG/WEBP, max 5 MB). */
+productRoutes.post('/:id/media', requireAdmin, asyncRoute(async (req, res) => {
+  const parsed = z.object({ kind: z.enum(['icon', 'screenshot']), data: z.string().max(8_000_000) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Data gambar tidak valid' });
+  const match = parsed.data.data.match(IMAGE);
+  if (!match) return res.status(400).json({ error: 'Format harus PNG, JPG atau WEBP' });
+  const buffer = Buffer.from(match[2], 'base64');
+  if (buffer.length > 5 * 1024 * 1024) return res.status(413).json({ error: 'Ukuran gambar maksimal 5 MB' });
+  const db = getDb();
+  const product = await db.get('SELECT id, slug, screenshots, icon FROM products WHERE id = ?', [String(req.params.id)]);
+  if (!product) return res.status(404).json({ error: 'Product not found' });
+  const ext = match[1] === 'jpeg' || match[1] === 'jpg' ? 'jpg' : match[1];
+  const url = await savePublicFile('product-media', `${product.slug}/${parsed.data.kind}-${randomUUID().slice(0, 8)}.${ext}`, `image/${ext === 'jpg' ? 'jpeg' : ext}`, buffer);
+  if (parsed.data.kind === 'icon') {
+    await db.run('UPDATE products SET icon = ?, updatedAt = ? WHERE id = ?', [url, new Date().toISOString(), product.id]);
+    if (product.icon) await deletePublicFile('product-media', String(product.icon).split('/product-media/')[1] || '');
+  } else {
+    let shots: string[] = [];
+    try { shots = JSON.parse(product.screenshots || '[]'); } catch { shots = []; }
+    if (shots.length >= 12) return res.status(400).json({ error: 'Maksimal 12 screenshot' });
+    shots.push(url);
+    await db.run('UPDATE products SET screenshots = ?, updatedAt = ? WHERE id = ?', [JSON.stringify(shots), new Date().toISOString(), product.id]);
+  }
+  return res.json({ ok: true, url });
+}));
+
+/** Admin: remove one screenshot (also deletes the stored file). */
+productRoutes.delete('/:id/screenshots', requireAdmin, asyncRoute(async (req, res) => {
+  const url = typeof req.body?.url === 'string' ? req.body.url : '';
+  const db = getDb();
+  const product = await db.get('SELECT id, screenshots FROM products WHERE id = ?', [String(req.params.id)]);
+  if (!product) return res.status(404).json({ error: 'Product not found' });
+  let shots: string[] = [];
+  try { shots = JSON.parse(product.screenshots || '[]'); } catch { shots = []; }
+  await db.run('UPDATE products SET screenshots = ?, updatedAt = ? WHERE id = ?', [JSON.stringify(shots.filter((s) => s !== url)), new Date().toISOString(), product.id]);
+  const objectPath = url.split('/product-media/')[1];
+  if (objectPath) await deletePublicFile('product-media', objectPath);
   return res.json({ ok: true });
 }));

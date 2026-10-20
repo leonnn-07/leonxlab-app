@@ -131,7 +131,7 @@ export const authService = {
     const delivery = await sendOtpViaWhatsApp(phone, otp);
     if (!delivery.ok) {
       otpStore.delete(phone);
-      return { ok: false, message: delivery.message || 'Gagal mengirim OTP via WhatsApp Web.' };
+      return { ok: false, status: delivery.status === 503 || delivery.status === 0 ? 503 : 502, message: delivery.message || 'Gagal mengirim OTP via WhatsApp.' };
     }
 
     return {

@@ -23,8 +23,8 @@ export const DEMO_LICENSE = {
 export async function seedDefaultData() {
   const db = getDb();
 
-  // Store sells DonasiX3 and License Manager only (LeonXLab Suite was retired).
-  await db.run("UPDATE products SET status = 'archived' WHERE slug NOT IN ('donasix3', 'license-manager')");
+  // LeonXLab Suite was retired; admin-created products are left alone.
+  await db.run("UPDATE products SET status = 'archived' WHERE slug = 'leonxlab-suite'");
   await db.run('DELETE FROM users WHERE email = ?', ['admin@leonxlab.app']);
 
   const catalog = [
@@ -63,6 +63,17 @@ export async function seedDefaultData() {
       version: '1.0.0',
       price: 100000,
       features: ['REST API + dokumentasi lengkap', 'Kode lisensi 5×4 karakter', 'Aktivasi & batas perangkat', 'Validasi online realtime', 'Tanda tangan Ed25519 (verifikasi offline)', 'Cabut / perpanjang lisensi kapan saja'],
+      license: { name: 'Monthly Subscription', durationDays: 30, maxActivations: 1 },
+    },
+    {
+      slug: 'releasehub',
+      name: 'ReleaseHub',
+      description: 'Distribusi update dan installer untuk aplikasi desktop Anda. Unggah satu silent installer per versi, tulis catatan perubahan dalam JSON, lalu aplikasi Anda cukup memanggil satu endpoint untuk mengecek dan mengunduh versi terbaru. Webhook bertanda tangan dikirim setiap kali versi baru dipublikasikan.',
+      category: 'SaaS',
+      platform: 'API',
+      version: '1.0.0',
+      price: 100000,
+      features: ['1 langganan = 1 project', 'Versi semver + channel (stable, beta)', 'Satu silent installer per versi', 'Catatan perubahan JSON per versi', 'Endpoint update check publik', 'Webhook HMAC saat versi dipublikasikan', 'Checksum SHA-256 & ukuran file', 'Konsol web + REST API'],
       license: { name: 'Monthly Subscription', durationDays: 30, maxActivations: 1 },
     },
   ];

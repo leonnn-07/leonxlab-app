@@ -18,8 +18,51 @@ import { configRoutes } from './routes/config.js';
 import { paymentRoutes } from './routes/payments.js';
 import { dx3Routes } from './routes/dx3.js';
 import { licenseManagerRoutes } from './routes/licenseManager.js';
+import { releaseHubRoutes } from './routes/releaseHub.js';
+import { getStatus } from './services/statusService.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
+import { localPublicDir } from './services/storageService.js';
+
+const API_INDEX = {
+  ok: true,
+  name: 'LeonXLab API',
+  docs: '/docs',
+  status: '/api/status',
+  apis: {
+    licenseManager: {
+      ok: true,
+      name: 'License Manager API v1',
+      docs: '/docs/license-manager',
+      endpoints: [
+        'POST /api/lm/v1/activate      { accountId, licenseKey, deviceId, deviceName? }',
+        'POST /api/lm/v1/validate      { accountId, licenseKey, deviceId }',
+        'POST /api/lm/v1/deactivate    { accountId, licenseKey, deviceId }',
+        'GET  /api/lm/v1/account                  (Bearer lmk_live_…)',
+        'POST /api/lm/v1/account/rotate-key       (Bearer lmk_live_…)',
+        'GET  /api/lm/v1/licenses                 (Bearer lmk_live_…)',
+        'POST /api/lm/v1/licenses                 (Bearer lmk_live_…)',
+        'PATCH /api/lm/v1/licenses/:licenseKey    (Bearer lmk_live_…)',
+      ],
+    },
+    releaseHub: {
+      ok: true,
+      name: 'ReleaseHub API v1',
+      docs: '/docs/releasehub',
+      endpoints: [
+        'GET  /api/rh/v1/projects/:projectId/latest?channel=stable&current=1.0.0',
+        'GET  /api/rh/v1/projects/:projectId/versions',
+        'GET  /api/rh/v1/projects/:projectId/versions/:version',
+        'GET  /api/rh/v1/project                                  (Bearer rhk_live_…)',
+        'PATCH /api/rh/v1/project                                 (Bearer rhk_live_…)',
+        'POST /api/rh/v1/project/versions                         (Bearer rhk_live_…)',
+        'POST /api/rh/v1/project/versions/:version/upload-url     (Bearer rhk_live_…)',
+        'POST /api/rh/v1/project/versions/:version/complete       (Bearer rhk_live_…)',
+        'POST /api/rh/v1/project/versions/:version/publish        (Bearer rhk_live_…)',
+      ],
+    },
+  },
+};
 
 export function createApp() {
   const app = express();
@@ -46,6 +89,11 @@ export function createApp() {
     const result = await runKeepAlive('external-schedule');
     res.status(result.database ? 200 : 503).json({ ok: result.database, at: result.at });
   });
+  app.get('/api/status', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await getStatus());
+  });
+  app.get(['/api', '/api/'], (_req, res) => res.json(API_INDEX));
   app.use('/api/auth', authRoutes);
   app.use('/api/products', productRoutes);
   app.use('/api/licenses', licenseRoutes);
@@ -53,17 +101,31 @@ export function createApp() {
   app.use('/api/payments', paymentRoutes);
   app.use('/api/dx3', dx3Routes);
   // License Manager public API (customer apps call this cross-origin with an API key / account id).
+  app.get(['/api/lm', '/api/lm/v1'], (_req, res) => res.json(API_INDEX.apis.licenseManager));
   app.use('/api/lm', cors({ origin: true, credentials: false }), licenseManagerRoutes);
+  // ReleaseHub public API (update checks from customer apps; console uploads from the browser).
+  app.get(['/api/rh', '/api/rh/v1'], (_req, res) => res.json(API_INDEX.apis.releaseHub));
+  app.use('/api/rh', cors({ origin: true, credentials: false }), releaseHubRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/customers', customerRoutes);
   app.use('/api/downloads', downloadRoutes);
   app.use('/api/config', configRoutes);
+  // Local fallback for public media when Supabase Storage is not configured (development).
+  app.use('/api/media', express.static(localPublicDir, { fallthrough: false, maxAge: '7d', dotfiles: 'deny', index: false }));
   // Legacy upload URLs now go through the access-checked proof endpoint.
   app.use('/uploads', (_req, res) => res.status(410).json({ error: 'Moved: use /api/orders/:id/proof' }));
+  // Unknown API routes (including a GET on a POST-only endpoint) answer in JSON, never Express HTML.
+  app.use('/api', (req, res) => res.status(404).json({
+    ok: false,
+    error: 'not_found',
+    message: `${req.method} ${req.originalUrl.split('?')[0]} tidak ada. Periksa method (GET/POST) dan path; daftar endpoint: GET /api`,
+    docs: `${siteOrigin}/docs`,
+  }));
 
   app.use((error: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error('[api] unhandled request error:', error);
     if (error?.type === 'entity.too.large') return res.status(413).json({ ok: false, error: 'Payload too large' });
+    if (error?.status === 404 || error?.statusCode === 404) return res.status(404).json({ ok: false, error: 'not_found' });
     return res.status(500).json({ ok: false, error: 'Internal server error' });
   });
   return app;
@@ -78,6 +140,7 @@ async function main() {
   }
   startPaymentPolling();
   startKeepAlive();
+  void getStatus();
   const server = createApp().listen(config.port, () => {
     console.log(`LeonXLab API running on http://localhost:${config.port} (${getDb().dialect})`);
   });

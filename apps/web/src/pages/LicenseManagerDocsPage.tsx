@@ -1,6 +1,4 @@
-import type { ReactNode } from 'react';
-import { KeyRound } from 'lucide-react';
-import { SiteLayout } from '../components/site';
+import { Code, DocsShell, Endpoint, Section } from '../components/docs';
 
 const BASE = 'https://leonxlab.app/api/lm/v1';
 
@@ -18,56 +16,15 @@ const SECTIONS = [
   ['error', 'Kode error'],
 ] as const;
 
-function Code({ children }: { children: string }) {
-  return <pre className="code mt-3 overflow-x-auto whitespace-pre">{children}</pre>;
-}
-
-function Endpoint({ method, path, auth }: { method: string; path: string; auth: 'secret' | 'public' }) {
-  const color = method === 'GET' ? 'bg-emerald-100 text-emerald-700' : method === 'PATCH' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-700';
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-sm">
-      <span className={`rounded-md px-2 py-0.5 text-xs font-bold ${color}`}>{method}</span>
-      <span>{path}</span>
-      <span className={`badge ml-auto ${auth === 'secret' ? 'bg-red-50 text-red-700' : 'bg-slate-200 text-slate-600'}`}>{auth === 'secret' ? 'API key (server)' : 'Publik (aplikasi)'}</span>
-    </div>
-  );
-}
-
-function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
-  return (
-    <section id={id} className="scroll-mt-24 border-b border-slate-200 py-10 first:pt-0 last:border-0">
-      <h2 className="text-2xl font-extrabold tracking-tight">{title}</h2>
-      <div className="mt-3 space-y-3 leading-relaxed text-slate-700">{children}</div>
-    </section>
-  );
-}
-
 export function LicenseManagerDocsPage() {
   return (
-    <SiteLayout>
-      <div className="border-b border-slate-200 bg-white">
-        <div className="container-page py-10">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-500 text-white"><KeyRound className="h-6 w-6" /></span>
-            <div>
-              <div className="eyebrow">Dokumentasi API · v1</div>
-              <h1 className="text-3xl font-extrabold tracking-tight">License Manager</h1>
-            </div>
-          </div>
-          <p className="mt-4 max-w-3xl text-slate-600">Tambahkan sistem lisensi ke aplikasi desktop, web, atau mobile Anda: buat kode lisensi, batasi jumlah perangkat, validasi online, dan verifikasi respons secara offline dengan tanda tangan Ed25519.</p>
-          <div className="mt-5 flex flex-wrap gap-2">
-            <a href="/products/license-manager" className="btn-primary">Berlangganan Rp100.000/bulan</a>
-            <a href="/orders" className="btn-outline">Lihat API key saya</a>
-          </div>
-        </div>
-      </div>
-      <div className="container-page grid gap-10 py-10 lg:grid-cols-[220px_1fr]">
-        <aside className="hidden lg:block">
-          <nav className="sticky top-24 space-y-1 text-sm">
-            {SECTIONS.map(([id, label]) => <a key={id} href={`#${id}`} className="block rounded-lg px-3 py-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900">{label}</a>)}
-          </nav>
-        </aside>
-        <article className="card min-w-0 p-6 sm:p-10">
+    <DocsShell
+      current="/docs/license-manager"
+      title="License Manager"
+      intro="Tambahkan sistem lisensi ke aplikasi desktop, web, atau mobile Anda: buat kode lisensi, batasi jumlah perangkat, validasi online, dan verifikasi respons secara offline dengan tanda tangan Ed25519."
+      actions={<><a href="/products/license-manager" className="btn-primary">Berlangganan Rp100.000/bulan</a><a href="/orders" className="btn-outline">Lihat API key saya</a></>}
+      sections={SECTIONS}
+    >
           <Section id="mulai" title="Mulai cepat">
             <ol className="list-decimal space-y-2 pl-5">
               <li>Beli langganan License Manager. Setelah bayar, halaman pesanan menampilkan <b>Account ID</b>, <b>API key</b>, dan <b>public key</b>.</li>
@@ -183,7 +140,7 @@ function verifyLicense(response, publicKeyPem) {
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="text-slate-500"><tr><th className="py-2 pr-4">HTTP</th><th className="py-2 pr-4">error</th><th className="py-2">Arti</th></tr></thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-[color:var(--line)]">
                   {[
                     ['400', 'invalid_request', 'Body tidak lengkap atau format salah'],
                     ['401', 'unauthorized', 'API key tidak ada atau salah'],
@@ -195,8 +152,6 @@ function verifyLicense(response, publicKeyPem) {
               </table>
             </div>
           </Section>
-        </article>
-      </div>
-    </SiteLayout>
+    </DocsShell>
   );
 }

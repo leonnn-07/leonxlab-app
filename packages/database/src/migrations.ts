@@ -393,6 +393,69 @@ const MIGRATIONS: Migration[] = [
       await db.run("UPDATE products SET status = 'archived', updatedAt = ? WHERE slug = 'leonxlab-suite'", [new Date().toISOString()]);
     },
   },
+  {
+    id: 4,
+    name: 'product-media-and-releasehub',
+    async up(db) {
+      await addColumnIfMissing(db, 'products', 'icon', 'TEXT');
+      await addColumnIfMissing(db, 'products', 'tagline', 'TEXT');
+      await addColumnIfMissing(db, 'products', 'publisher', 'TEXT');
+      await addColumnIfMissing(db, 'products', 'sortOrder', 'INTEGER NOT NULL DEFAULT 0');
+      await addColumnIfMissing(db, 'orders', 'renewRef', 'TEXT');
+      await addColumnIfMissing(db, 'orders', 'rhProjectId', 'TEXT');
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS rh_projects (
+          id TEXT PRIMARY KEY,
+          projectId TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          customerId TEXT,
+          waNumber TEXT,
+          apiKey TEXT NOT NULL UNIQUE,
+          webhookUrl TEXT,
+          webhookSecret TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          expiresAt TEXT NOT NULL,
+          lastOrderId TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS rh_versions (
+          id TEXT PRIMARY KEY,
+          projectId TEXT NOT NULL,
+          version TEXT NOT NULL,
+          channel TEXT NOT NULL DEFAULT 'stable',
+          notes TEXT NOT NULL DEFAULT '[]',
+          mandatory INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'draft',
+          fileName TEXT,
+          filePath TEXT,
+          fileUrl TEXT,
+          fileSize INTEGER,
+          sha256 TEXT,
+          silentArgs TEXT,
+          publishedAt TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS rh_webhook_deliveries (
+          id TEXT PRIMARY KEY,
+          projectId TEXT NOT NULL,
+          version TEXT NOT NULL,
+          url TEXT NOT NULL,
+          status INTEGER,
+          error TEXT,
+          createdAt TEXT NOT NULL
+        );
+      `));
+      for (const sql of [
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_rh_versions_project_version ON rh_versions(projectId, version)',
+        'CREATE INDEX IF NOT EXISTS idx_rh_versions_project_status ON rh_versions(projectId, status, channel)',
+        'CREATE INDEX IF NOT EXISTS idx_rh_projects_wa ON rh_projects(waNumber)',
+      ]) await db.exec(ddl(db, sql));
+    },
+  },
 ];
 
 let migrated: Promise<void> | null = null;

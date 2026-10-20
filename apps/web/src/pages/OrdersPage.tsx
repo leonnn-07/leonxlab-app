@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronRight, ShoppingBag } from 'lucide-react';
 import { SiteLayout, rupiah } from '../components/site';
 import { OtpLogin } from '../components/OtpLogin';
 
@@ -42,10 +41,9 @@ export function OrdersPage() {
         {state === 'login' && <OtpLogin title="Lihat pesanan Anda" onDone={() => void load()} />}
         {state === 'ready' && (
           <>
-            <h1 className="text-3xl font-extrabold tracking-tight">Pesanan saya</h1>
+            <h1 className="text-2xl font-semibold">Pesanan saya</h1>
             {orders.length === 0 ? (
               <div className="card mt-6 p-10 text-center">
-                <ShoppingBag className="mx-auto h-10 w-10 text-slate-300" />
                 <p className="mt-3 text-slate-600">Belum ada pesanan untuk nomor ini.</p>
                 <a href="/store" className="btn-primary mt-5">Lihat produk</a>
               </div>
@@ -62,7 +60,7 @@ export function OrdersPage() {
                       {order.licenseCode && <div className="mt-1 font-mono text-sm text-slate-700">{order.licenseCode}</div>}
                     </div>
                     <div className="text-right font-bold">{rupiah(order.total)}</div>
-                    <ChevronRight className="h-5 w-5 text-slate-400" />
+                    <span className="text-[13px] text-[color:var(--ink-3)]">Detail</span>
                   </a>
                 ))}
               </div>

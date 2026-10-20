@@ -19,6 +19,10 @@ export const config = {
   botNumber: process.env.BOT_NUMBER || process.env.OWNER_NUMBER || '6285921352007',
   ownerNumber: process.env.OWNER_NUMBER || process.env.BOT_NUMBER || '6285921352007',
   botBaseUrl: process.env.BOT_API_BASE || process.env.BOT_API_BASE_URL || 'http://127.0.0.1:4002',
+  /** Customer-service WhatsApp shown on the site (the number the bot runs on). */
+  csWhatsapp: process.env.CS_WHATSAPP || '6285117571834',
+  /** Lets the owner open the WhatsApp pairing QR before admin OTP login works. */
+  botSetupKey: process.env.BOT_SETUP_KEY || '',
 
   // ── Pakasir (primary payment gateway, API v2) ─────────────────────────────
   pakasirBaseUrl: process.env.PAKASIR_BASE_URL || 'https://app.pakasir.com',

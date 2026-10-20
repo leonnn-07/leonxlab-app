@@ -1,94 +1,94 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import fs from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
-import makeWASocket, { DisconnectReason, useMultiFileAuthState } from '@whiskeysockets/baileys';
+import makeWASocket, { DisconnectReason, downloadMediaMessage, useMultiFileAuthState } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
-import { join } from 'node:path';
+
+/**
+ * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
+ *
+ * - Sends OTP codes, payment/license notifications.
+ * - Owner commands: "acc <orderId>" approves an order; "payment <field> <value>" updates GoPay tokens.
+ * - Customer images/videos are forwarded to the owner with a short ticket id. The owner answers with
+ *   "#ID pesan" (or by replying to the forwarded message) and the bot sends the answer to the customer.
+ *
+ * Every HTTP route except /bot/health and /bot/status requires the internal secret.
+ */
 
 dotenv.config({ path: process.env.ROOT_ENV_FILE || undefined });
+
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
 const port = Number(process.env.PORT || 4002);
 const apiBase = process.env.API_BASE || 'http://127.0.0.1:3002';
+const internalSecret = process.env.INTERNAL_API_SECRET || '';
 const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ownerJid = process.env.OWNER_JID || (ownerNumber ? `${ownerNumber}@s.whatsapp.net` : '');
 const ownerLid = String(process.env.OWNER_LID || '').trim();
-const internalSecret = process.env.INTERNAL_API_SECRET || '';
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
+const ticketsFile = join(authDir, 'tickets.json');
+
 let sock;
 let latestQr = '';
 let ready = false;
+let connectedAt = null;
+
+// ── ticket store (forwarded customer media → customer chat) ────────────────
+
+const tickets = new Map(); // id -> { jid, name, at }
+const forwardedKeys = new Map(); // forwarded message id (owner chat) -> ticket id
+
+function loadTickets() {
+  try {
+    const data = JSON.parse(fs.readFileSync(ticketsFile, 'utf8'));
+    for (const [id, value] of Object.entries(data.tickets || {})) tickets.set(id, value);
+    for (const [key, id] of Object.entries(data.forwarded || {})) forwardedKeys.set(key, id);
+  } catch {
+    // first run
+  }
+}
+
+function saveTickets() {
+  try {
+    fs.mkdirSync(authDir, { recursive: true });
+    // Keep the most recent 500 tickets.
+    const entries = [...tickets.entries()].slice(-500);
+    const keep = new Set(entries.map(([id]) => id));
+    const forwarded = Object.fromEntries([...forwardedKeys.entries()].filter(([, id]) => keep.has(id)).slice(-1000));
+    fs.writeFileSync(ticketsFile, JSON.stringify({ tickets: Object.fromEntries(entries), forwarded }));
+  } catch (error) {
+    console.error('[bot] cannot persist tickets:', error.message);
+  }
+}
+
+function ticketFor(jid, name) {
+  for (const [id, ticket] of tickets) {
+    if (ticket.jid === jid) {
+      ticket.name = name || ticket.name;
+      ticket.at = new Date().toISOString();
+      return id;
+    }
+  }
+  let id;
+  do id = randomBytes(2).toString('hex').toUpperCase(); while (tickets.has(id));
+  tickets.set(id, { jid, name: name || '', at: new Date().toISOString() });
+  return id;
+}
+
+// ── helpers ──────────────────────────────────────────────────────────────────
 
 function isOwner(jid) {
   const normalized = String(jid || '').split(':')[0];
-  return Boolean((ownerLid && normalized === ownerLid) || (ownerJid && normalized === ownerJid) || (ownerNumber && normalized.replace(/\D/g, '').endsWith(ownerNumber)));
-}
-
-async function apiRequest(path, options = {}) {
-  const response = await fetch(`${apiBase}${path}`, { ...options, headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret, ...(options.headers || {}) } });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`${body.error || body.message || 'API request failed'} [${response.status}]`);
-  return body;
-}
-
-async function approve(orderId, jid) {
-  try {
-    let id = orderId;
-    if (!id) {
-      const orders = await apiRequest('/api/orders');
-      id = orders.find((order) => order.status === 'PAYMENT_SUBMITTED')?.id;
-    }
-    if (!id) return sock.sendMessage(jid, { text: 'Tidak ada order PAYMENT_SUBMITTED yang menunggu approval.' });
-    const order = await apiRequest(`/api/orders/${encodeURIComponent(id)}`);
-    if (order.status === 'PAID' && order.licenseCode) return sock.sendMessage(jid, { text: `Order sudah di-approve. License tersedia di website: ${order.licenseCode}` });
-    const result = await apiRequest(`/api/orders/${encodeURIComponent(order.id)}/approve`, { method: 'POST' });
-    return sock.sendMessage(jid, { text: `✅ Order berhasil di-approve.\nOrder ID: ${order.id}\nLicense tersedia di website: ${result.compactCode || '-'}` });
-  } catch (error) {
-    return sock.sendMessage(jid, { text: `❌ Gagal approve order: ${error.message}` });
-  }
-}
-
-async function handleMessage(message) {
-  const jid = message.key.remoteJid;
-  if (!jid || message.key.fromMe) return;
-  const text = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
-  if (!text.trim() || !isOwner(jid)) return;
-  const approval = parseApprovalCommand(text);
-  if (approval.approved) return approve(approval.orderId, jid);
-  const tokenMatch = text.match(/^payment\s+(bearer|refresh|merchant|browser)\s+([\s\S]+)$/i);
-  if (tokenMatch) {
-    const field = tokenMatch[1].toLowerCase();
-    const key = field === 'bearer' ? 'bearerToken' : field === 'refresh' ? 'refreshCookie' : field === 'merchant' ? 'merchantId' : 'browserId';
-    try {
-      await apiRequest('/api/admin/payment-integration/internal', { method: 'PUT', headers: { 'x-payment-config-secret': process.env.PAYMENT_CONFIG_SECRET || '' }, body: JSON.stringify({ [key]: tokenMatch[2].trim() }) });
-      return sock.sendMessage(jid, { text: `✅ Payment ${field} berhasil diperbarui. Token tidak ditampilkan.` });
-    } catch (error) {
-      return sock.sendMessage(jid, { text: `❌ Gagal memperbarui payment ${field}: ${error.message}` });
-    }
-  }
-}
-
-async function connect() {
-  const { state, saveCreds } = await useMultiFileAuthState(authDir);
-  sock = makeWASocket({ auth: state, printQRInTerminal: false, browser: ['LeonXLab', 'Chrome', '1.0.0'] });
-  sock.ev.on('creds.update', saveCreds);
-  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
-    if (qr) { latestQr = qr; qrcodeTerminal.generate(qr, { small: true }); }
-    ready = connection === 'open';
-    if (connection === 'close') {
-      const code = lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) setTimeout(connect, 2000);
-    }
-  });
-  sock.ev.on('messages.upsert', async ({ messages }) => { for (const message of messages) await handleMessage(message); });
-}
-
-// Every route except health/status is internal: server.js does not proxy them, and they also
-// require the shared secret in case the port is ever exposed.
-function requireInternal(req, res, next) {
-  if (!internalSecret || req.get('x-internal-secret') !== internalSecret) return res.status(403).json({ ok: false, message: 'Forbidden' });
-  return next();
+  return Boolean(
+    (ownerLid && normalized.startsWith(ownerLid)) ||
+    (ownerJid && normalized === ownerJid) ||
+    (ownerNumber && normalized.replace(/@.*/, '').replace(/\D/g, '').endsWith(ownerNumber)),
+  );
 }
 
 function toJid(raw) {
@@ -98,9 +98,181 @@ function toJid(raw) {
   return `${normalized}@s.whatsapp.net`;
 }
 
+function displayNumber(jid) {
+  const user = String(jid || '').split('@')[0].split(':')[0];
+  return jid.endsWith('@s.whatsapp.net') ? `+${user}` : user;
+}
+
+function requireInternal(req, res, next) {
+  if (!internalSecret || req.get('x-internal-secret') !== internalSecret) return res.status(403).json({ ok: false, message: 'Forbidden' });
+  return next();
+}
+
+async function apiRequest(path, options = {}) {
+  const response = await fetch(`${apiBase}${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret, ...(options.headers || {}) },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(`${body.error || body.message || 'API request failed'} [${response.status}]`);
+  return body;
+}
+
+/** Unwraps ephemeral / view-once containers to the real message content. */
+function unwrap(message) {
+  let content = message?.message || {};
+  for (let i = 0; i < 4; i += 1) {
+    const inner = content.ephemeralMessage?.message || content.viewOnceMessage?.message || content.viewOnceMessageV2?.message
+      || content.viewOnceMessageV2Extension?.message || content.documentWithCaptionMessage?.message;
+    if (!inner) break;
+    content = inner;
+  }
+  return content;
+}
+
+function textOf(content) {
+  return content.conversation || content.extendedTextMessage?.text || content.imageMessage?.caption || content.videoMessage?.caption || '';
+}
+
+// ── owner commands ───────────────────────────────────────────────────────────
+
+async function approve(orderId, jid) {
+  try {
+    let id = orderId;
+    if (!id) {
+      const orders = await apiRequest('/api/orders');
+      id = orders.find((order) => order.status === 'PAYMENT_SUBMITTED')?.id;
+    }
+    if (!id) return sock.sendMessage(jid, { text: 'Tidak ada order PAYMENT_SUBMITTED yang menunggu approval.' });
+    const result = await apiRequest(`/api/orders/${encodeURIComponent(id)}/approve`, { method: 'POST' });
+    return sock.sendMessage(jid, { text: `✅ Order di-approve.\nOrder: ${result.orderId}\nKode: ${result.compactCode || '-'}` });
+  } catch (error) {
+    return sock.sendMessage(jid, { text: `❌ Gagal approve order: ${error.message}` });
+  }
+}
+
+async function replyToCustomer(ticketId, text, ownerChat) {
+  const ticket = tickets.get(ticketId);
+  if (!ticket) return sock.sendMessage(ownerChat, { text: `❌ Tiket #${ticketId} tidak ditemukan.` });
+  await sock.sendMessage(ticket.jid, { text });
+  ticket.at = new Date().toISOString();
+  saveTickets();
+  return sock.sendMessage(ownerChat, { text: `✅ Terkirim ke #${ticketId} ${ticket.name ? `(${ticket.name}) ` : ''}${displayNumber(ticket.jid)}` });
+}
+
+async function handleOwnerMessage(message, content) {
+  const jid = message.key.remoteJid;
+  const text = textOf(content).trim();
+  if (!text) return;
+
+  // Reply by quoting a forwarded message.
+  const quotedId = content.extendedTextMessage?.contextInfo?.stanzaId;
+  if (quotedId && forwardedKeys.has(quotedId)) return replyToCustomer(forwardedKeys.get(quotedId), text, jid);
+
+  // "#ID pesan"
+  const reply = text.match(/^#([0-9A-F]{4})\s+([\s\S]+)$/i);
+  if (reply) return replyToCustomer(reply[1].toUpperCase(), reply[2].trim(), jid);
+
+  const approval = parseApprovalCommand(text);
+  if (approval.approved) return approve(approval.orderId, jid);
+
+  const tokenMatch = text.match(/^payment\s+(bearer|refresh|merchant|browser)\s+([\s\S]+)$/i);
+  if (tokenMatch) {
+    const field = tokenMatch[1].toLowerCase();
+    const key = field === 'bearer' ? 'bearerToken' : field === 'refresh' ? 'refreshCookie' : field === 'merchant' ? 'merchantId' : 'browserId';
+    try {
+      await apiRequest('/api/admin/payment-integration/internal', { method: 'PUT', headers: { 'x-payment-config-secret': process.env.PAYMENT_CONFIG_SECRET || '' }, body: JSON.stringify({ [key]: tokenMatch[2].trim() }) });
+      return sock.sendMessage(jid, { text: `✅ Payment ${field} diperbarui.` });
+    } catch (error) {
+      return sock.sendMessage(jid, { text: `❌ Gagal memperbarui payment ${field}: ${error.message}` });
+    }
+  }
+
+  if (/^(help|bantuan)$/i.test(text)) {
+    return sock.sendMessage(jid, { text: ['Perintah owner:', '• #ID pesan → balas pelanggan', '• balas (reply) pesan terusan → balas pelanggan', '• acc <orderId> → setujui order', '• payment bearer|refresh|merchant|browser <nilai>'].join('\n') });
+  }
+}
+
+/** Customer images and videos are forwarded to the owner with a ticket id. Other messages are ignored. */
+async function forwardCustomerMedia(message, content) {
+  const kind = content.imageMessage ? 'image' : content.videoMessage ? 'video' : null;
+  if (!kind || !ownerJid) return;
+  const jid = message.key.remoteJid;
+  const id = ticketFor(jid, message.pushName || '');
+  try {
+    const buffer = await downloadMediaMessage({ ...message, message: content }, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
+    const originalCaption = (kind === 'image' ? content.imageMessage.caption : content.videoMessage.caption) || '';
+    const caption = [
+      `📩 #${id} dari ${message.pushName ? `${message.pushName} ` : ''}${displayNumber(jid)}`,
+      originalCaption ? `“${originalCaption}”` : '',
+      `Balas: #${id} pesan Anda (atau reply pesan ini)`,
+    ].filter(Boolean).join('\n');
+    const payload = kind === 'image'
+      ? { image: buffer, caption }
+      : { video: buffer, caption, mimetype: content.videoMessage.mimetype || 'video/mp4' };
+    const sent = await sock.sendMessage(ownerJid, payload);
+    if (sent?.key?.id) forwardedKeys.set(sent.key.id, id);
+    saveTickets();
+  } catch (error) {
+    console.error('[bot] forward failed:', error.message);
+    await sock.sendMessage(ownerJid, { text: `📩 #${id} dari ${displayNumber(jid)} mengirim ${kind === 'image' ? 'gambar' : 'video'}, tetapi gagal diteruskan (${error.message}).` }).catch(() => undefined);
+  }
+}
+
+async function handleMessage(message) {
+  const jid = message.key.remoteJid;
+  if (!jid || message.key.fromMe) return;
+  if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) return;
+  const content = unwrap(message);
+  if (isOwner(jid)) return handleOwnerMessage(message, content);
+  return forwardCustomerMedia(message, content);
+}
+
+// ── connection ───────────────────────────────────────────────────────────────
+
+async function connect() {
+  const { state, saveCreds } = await useMultiFileAuthState(authDir);
+  sock = makeWASocket({ auth: state, printQRInTerminal: false, browser: ['LeonXLab', 'Chrome', '1.0.0'] });
+  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      latestQr = qr;
+      qrcodeTerminal.generate(qr, { small: true });
+    }
+    if (connection === 'open') {
+      ready = true;
+      latestQr = '';
+      connectedAt = new Date().toISOString();
+      console.log('[bot] WhatsApp connected');
+    }
+    if (connection === 'close') {
+      ready = false;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code === DisconnectReason.loggedOut) {
+        // Session revoked from the phone: start over with a fresh QR.
+        fs.rmSync(authDir, { recursive: true, force: true });
+      }
+      setTimeout(() => connect().catch((error) => console.error('[bot] reconnect failed', error)), 2000);
+    }
+  });
+  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (type !== 'notify') return;
+    for (const message of messages) {
+      try {
+        await handleMessage(message);
+      } catch (error) {
+        console.error('[bot] message handling failed:', error.message);
+      }
+    }
+  });
+}
+
+// ── HTTP ─────────────────────────────────────────────────────────────────────
+
 app.get('/bot/health', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
-app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
-app.get('/bot/qr', requireInternal, (_req, res) => latestQr ? res.json({ qr: latestQr, ready }) : res.status(204).send());
+app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys', connectedAt, pairing: Boolean(latestQr) }));
+
+app.get('/bot/qr', requireInternal, (_req, res) => res.json({ ok: true, ready, qr: latestQr || null, connectedAt }));
 app.get('/bot/qr.png', requireInternal, async (_req, res) => {
   if (!latestQr) return res.status(204).send();
   try {
@@ -109,10 +281,10 @@ app.get('/bot/qr.png', requireInternal, async (_req, res) => {
     res.set('Cache-Control', 'no-store');
     return res.send(image);
   } catch (error) {
-    console.error('Failed to render WhatsApp QR image:', error);
-    return res.status(500).json({ ok: false, message: 'Gagal membuat gambar QR' });
+    return res.status(500).json({ ok: false, message: error.message });
   }
 });
+
 app.post('/bot/notify-new-payment', requireInternal, async (req, res) => {
   if (!ready || !ownerJid) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   const { orderId, customerName, amount, proofUrl, productName, orderUrl } = req.body || {};
@@ -120,62 +292,73 @@ app.post('/bot/notify-new-payment', requireInternal, async (req, res) => {
     const text = buildOwnerNotification({ orderId, customerName: customerName || 'Customer', amount: Number(amount || 0), proofUrl, productName, orderUrl });
     await sock.sendMessage(ownerJid, { text });
     return res.json({ ok: true, sent: true, orderId });
-  } catch (error) { return res.status(500).json({ ok: false, message: error.message }); }
+  } catch (error) {
+    return res.status(500).json({ ok: false, message: error.message });
+  }
 });
-app.post('/bot/send', requireInternal, async (req, res) => {
-  if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
-  try { await sock.sendMessage(req.body.jid, { text: String(req.body.text || '') }); return res.json({ ok: true }); } catch (error) { return res.status(500).json({ ok: false, message: error.message }); }
-});
+
 app.post('/bot/notify-license', requireInternal, async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
   const { orderId, waNumber, customerName, productName, compactCode, expiresAt, amount, provider, orderUrl, kind } = req.body || {};
   const amountText = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(amount || 0));
   const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tanpa batas';
-  const customerText = kind === 'license-manager' ? [
-    '✅ Langganan License Manager aktif',
-    `Account ID: *${compactCode}*`,
-    `Aktif hingga: ${expiry}`,
-    '',
-    `API key & dokumentasi: ${orderUrl}`,
-    'Panduan integrasi: https://leonxlab.app/docs/license-manager',
-  ].join('\n') : [
-    `✅ Pembayaran ${productName || 'DonasiX3'} diterima`,
-    `Acara: ${customerName || '-'}`,
-    '',
-    'Kode lisensi Anda:',
-    `*${compactCode}*`,
-    `Berlaku hingga: ${expiry}`,
-    '',
-    `Detail pesanan: ${orderUrl}`,
-    'Masukkan kode di DonasiX3 → Aktivasi Lisensi.',
-  ].join('
-');
-  const ownerText = `💰 Lunas via ${provider}: ${customerName || '-'} — ${amountText}
-Order: ${orderId}
-Lisensi: ${compactCode}`;
+  let lines;
+  if (kind === 'license-manager') {
+    lines = ['✅ Langganan License Manager aktif', `Account ID: *${compactCode}*`, `Aktif hingga: ${expiry}`, '', `API key & detail: ${orderUrl}`, 'Dokumentasi: https://leonxlab.app/docs/license-manager'];
+  } else if (kind === 'releasehub') {
+    lines = ['✅ ReleaseHub aktif', `Project ID: *${compactCode}*`, `Aktif hingga: ${expiry}`, '', `API key & detail: ${orderUrl}`, 'Dokumentasi: https://leonxlab.app/docs/releasehub'];
+  } else {
+    lines = [`✅ Pembayaran ${productName || 'DonasiX3'} diterima`, `Acara: ${customerName || '-'}`, '', 'Kode lisensi Anda:', `*${compactCode}*`, `Berlaku hingga: ${expiry}`, '', `Detail pesanan: ${orderUrl}`];
+  }
   const results = {};
   try {
     const customerJid = toJid(waNumber);
-    if (customerJid) { await sock.sendMessage(customerJid, { text: customerText }); results.customer = true; }
-  } catch (error) { results.customer = false; console.error('[baileys] license message to customer failed:', error.message); }
+    if (customerJid) {
+      await sock.sendMessage(customerJid, { text: lines.join('\n') });
+      results.customer = true;
+    }
+  } catch (error) {
+    results.customer = false;
+    console.error('[bot] license message to customer failed:', error.message);
+  }
   try {
-    if (ownerJid) { await sock.sendMessage(ownerJid, { text: ownerText }); results.owner = true; }
-  } catch (error) { results.owner = false; console.error('[baileys] owner notification failed:', error.message); }
+    if (ownerJid) {
+      await sock.sendMessage(ownerJid, { text: `💰 Lunas via ${provider}: ${productName || '-'} · ${customerName || '-'} — ${amountText}\nOrder: ${orderId}\nKode: ${compactCode}` });
+      results.owner = true;
+    }
+  } catch (error) {
+    results.owner = false;
+    console.error('[bot] owner notification failed:', error.message);
+  }
   return res.json({ ok: true, ...results });
 });
-app.post('/api/send-otp', requireInternal, async (req, res) => {
+
+app.post('/bot/send', requireInternal, async (req, res) => {
   if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
-  const phone = String(req.body?.phone || '').replace(/\D/g, '');
-  const otp = String(req.body?.otp || '').trim();
-  if (!phone || !otp) return res.status(400).json({ ok: false, message: 'Nomor dan OTP wajib diisi' });
-  const normalizedPhone = phone.startsWith('0') ? `62${phone.slice(1)}` : phone.startsWith('8') ? `62${phone}` : phone;
-  const jid = `${normalizedPhone}@s.whatsapp.net`;
   try {
-    await sock.sendMessage(jid, { text: `Kode OTP LeonXLab Anda: *${otp}*. Kode berlaku selama 5 menit.` });
-    return res.json({ ok: true, message: 'OTP berhasil dikirim via WhatsApp Web.' });
+    await sock.sendMessage(req.body.jid, { text: String(req.body.text || '') });
+    return res.json({ ok: true });
   } catch (error) {
-    console.error('Failed to send OTP via Baileys:', error);
     return res.status(500).json({ ok: false, message: error.message });
   }
 });
-app.listen(port, () => { console.log(`Baileys bot service listening on http://localhost:${port}`); connect().catch((error) => console.error('[baileys] startup failed', error)); });
+
+app.post('/api/send-otp', requireInternal, async (req, res) => {
+  if (!ready) return res.status(503).json({ ok: false, message: 'Layanan WhatsApp sedang tidak terhubung. Coba beberapa saat lagi.' });
+  const phone = String(req.body?.phone || '').replace(/\D/g, '');
+  const otp = String(req.body?.otp || '').trim();
+  if (!phone || !otp) return res.status(400).json({ ok: false, message: 'Nomor dan OTP wajib diisi' });
+  try {
+    await sock.sendMessage(toJid(phone), { text: `Kode OTP LeonXLab Anda: *${otp}*. Berlaku 5 menit. Jangan berikan kode ini kepada siapa pun.` });
+    return res.json({ ok: true, message: 'OTP terkirim via WhatsApp.' });
+  } catch (error) {
+    console.error('[bot] OTP send failed:', error.message);
+    return res.status(500).json({ ok: false, message: error.message });
+  }
+});
+
+loadTickets();
+app.listen(port, () => {
+  console.log(`Baileys bot service listening on http://localhost:${port}`);
+  connect().catch((error) => console.error('[bot] startup failed', error));
+});
