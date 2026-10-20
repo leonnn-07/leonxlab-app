@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppIcon, SiteLayout, isSubscription, priceLabel, useProducts, type Product } from '../components/site';
+import { AppIcon, SiteLayout, priceLabel, storeGroup, useProducts, type Product } from '../components/site';
 
 export function ProductTile({ product }: { product: Product }) {
   return (
@@ -67,8 +67,7 @@ function Row({ title, href, products }: { title: string; href?: string; products
 
 export function HomePage() {
   const products = useProducts();
-  const apps = (products || []).filter((p) => !isSubscription(p));
-  const services = (products || []).filter((p) => isSubscription(p));
+  const of = (group: string) => (products || []).filter((p) => storeGroup(p) === group);
   return (
     <SiteLayout>
       <div className="container-page pt-6">
@@ -76,8 +75,9 @@ export function HomePage() {
           ? <div className="h-[300px] animate-pulse rounded-lg bg-[#e6e6e6]" />
           : <Spotlight products={products} />}
 
-        <Row title="Aplikasi" href="/store" products={apps} />
-        <Row title="Layanan untuk developer" href="/store?kategori=developer" products={services} />
+        <Row title="Lisensi" href="/store?kategori=lisensi" products={of('license')} />
+        <Row title="Aplikasi" href="/store?kategori=aplikasi" products={of('app')} />
+        <Row title="Layanan untuk developer" href="/store?kategori=developer" products={of('developer')} />
 
         <section className="mt-10 grid gap-3 md:grid-cols-2">
           <a href="/docs/license-manager" className="card card-hover p-5">

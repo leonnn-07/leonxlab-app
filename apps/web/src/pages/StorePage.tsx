@@ -1,28 +1,29 @@
 import { useMemo, useState } from 'react';
-import { SiteLayout, isSubscription, useProducts } from '../components/site';
+import { SiteLayout, storeGroup, useProducts } from '../components/site';
 import { ProductTile } from './HomePage';
 
 const FILTERS = [
-  { id: 'semua', label: 'Semua' },
-  { id: 'aplikasi', label: 'Aplikasi' },
-  { id: 'developer', label: 'Layanan developer' },
+  { id: 'semua', label: 'Semua', group: null },
+  { id: 'lisensi', label: 'Lisensi', group: 'license' },
+  { id: 'aplikasi', label: 'Aplikasi', group: 'app' },
+  { id: 'developer', label: 'Layanan developer', group: 'developer' },
 ] as const;
 
 export function StorePage() {
   const products = useProducts();
   const params = new URLSearchParams(window.location.search);
   const query = (params.get('q') || '').trim().toLowerCase();
-  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>(() => (params.get('kategori') === 'developer' ? 'developer' : 'semua'));
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]['id']>(() => (FILTERS.find((f) => f.id === params.get('kategori'))?.id || 'semua'));
   const filtered = useMemo(() => (products || []).filter((p) => {
-    if (filter === 'aplikasi' && isSubscription(p)) return false;
-    if (filter === 'developer' && !isSubscription(p)) return false;
+    const group = FILTERS.find((f) => f.id === filter)?.group;
+    if (group && storeGroup(p) !== group) return false;
     return !query || `${p.name} ${p.tagline} ${p.description} ${p.category}`.toLowerCase().includes(query);
   }), [products, filter, query]);
 
   return (
     <SiteLayout>
       <div className="container-page py-8">
-        <h1 className="text-2xl font-semibold">{query ? `Hasil untuk "${params.get('q')}"` : 'Aplikasi'}</h1>
+        <h1 className="text-2xl font-semibold">{query ? `Hasil untuk "${params.get('q')}"` : 'Produk'}</h1>
         <div className="mt-4 flex flex-wrap gap-2">
           {FILTERS.map((item) => (
             <button key={item.id} type="button" onClick={() => setFilter(item.id)}

@@ -66,29 +66,67 @@ function saveTickets() {
   }
 }
 
-function ticketFor(jid, name) {
+function ticketFor(jid, name, phone = '') {
   for (const [id, ticket] of tickets) {
     if (ticket.jid === jid) {
       ticket.name = name || ticket.name;
+      ticket.phone = phone || ticket.phone || '';
       ticket.at = new Date().toISOString();
       return id;
     }
   }
   let id;
   do id = randomBytes(2).toString('hex').toUpperCase(); while (tickets.has(id));
-  tickets.set(id, { jid, name: name || '', at: new Date().toISOString() });
+  tickets.set(id, { jid, name: name || '', phone, at: new Date().toISOString(), autoReplyAt: null });
   return id;
+}
+
+const AUTO_REPLY_EVERY_MS = 6 * 60 * 60 * 1000;
+const siteUrl = (process.env.APP_URL || 'https://leonxlab.app').replace(/\/$/, '');
+
+/** One acknowledgement per conversation every 6 hours, so customers know the message arrived. */
+async function acknowledge(id, jid, name) {
+  const ticket = tickets.get(id);
+  if (!ticket) return;
+  const last = ticket.autoReplyAt ? Date.parse(ticket.autoReplyAt) : 0;
+  if (Date.now() - last < AUTO_REPLY_EVERY_MS) return;
+  ticket.autoReplyAt = new Date().toISOString();
+  saveTickets();
+  await sock.sendMessage(jid, { text: [
+    `Halo${name ? ` ${name}` : ''}, terima kasih sudah menghubungi LeonXLab.`,
+    'Pesan Anda sudah kami terima dan akan dibalas oleh tim CS secepatnya.',
+    '',
+    `Cek status pesanan & lisensi: ${siteUrl}/orders`,
+    `Status layanan: ${siteUrl}/status`,
+  ].join('\n') }).catch((error) => console.error('[bot] auto-reply failed:', error.message));
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
-function isOwner(jid) {
+function isOwnerJid(jid) {
   const normalized = String(jid || '').split(':')[0];
+  if (!normalized) return false;
   return Boolean(
     (ownerLid && normalized.startsWith(ownerLid)) ||
     (ownerJid && normalized === ownerJid) ||
-    (ownerNumber && normalized.replace(/@.*/, '').replace(/\D/g, '').endsWith(ownerNumber)),
+    (ownerNumber && normalized.endsWith('@s.whatsapp.net') && normalized.replace(/@.*/, '').replace(/\D/g, '').endsWith(ownerNumber)),
   );
+}
+
+/**
+ * Newer WhatsApp accounts chat through anonymous "@lid" ids. Baileys then exposes the real phone
+ * number as senderPn / participantPn, so owner detection and display use whichever is present.
+ */
+function phoneJidOf(message) {
+  const key = message.key || {};
+  for (const candidate of [key.senderPn, key.participantPn, key.remoteJid]) {
+    if (candidate && String(candidate).includes('@s.whatsapp.net')) return String(candidate).split(':')[0];
+  }
+  return '';
+}
+
+function isOwner(message) {
+  return isOwnerJid(message.key?.remoteJid) || isOwnerJid(phoneJidOf(message));
 }
 
 function toJid(raw) {
@@ -98,9 +136,10 @@ function toJid(raw) {
   return `${normalized}@s.whatsapp.net`;
 }
 
-function displayNumber(jid) {
-  const user = String(jid || '').split('@')[0].split(':')[0];
-  return jid.endsWith('@s.whatsapp.net') ? `+${user}` : user;
+function displayNumber(jid, phoneJid = '') {
+  const source = phoneJid || jid;
+  const user = String(source || '').split('@')[0].split(':')[0];
+  return String(source).endsWith('@s.whatsapp.net') ? `+${user}` : `${user} (ID WhatsApp)`;
 }
 
 function requireInternal(req, res, next) {
@@ -156,8 +195,10 @@ async function replyToCustomer(ticketId, text, ownerChat) {
   if (!ticket) return sock.sendMessage(ownerChat, { text: `❌ Tiket #${ticketId} tidak ditemukan.` });
   await sock.sendMessage(ticket.jid, { text });
   ticket.at = new Date().toISOString();
+  // The owner answered, so the next customer message within 6 hours needs no automatic acknowledgement.
+  ticket.autoReplyAt = ticket.at;
   saveTickets();
-  return sock.sendMessage(ownerChat, { text: `✅ Terkirim ke #${ticketId} ${ticket.name ? `(${ticket.name}) ` : ''}${displayNumber(ticket.jid)}` });
+  return sock.sendMessage(ownerChat, { text: `✅ Terkirim ke #${ticketId} ${ticket.name ? `(${ticket.name}) ` : ''}${displayNumber(ticket.jid, ticket.phone)}` });
 }
 
 async function handleOwnerMessage(message, content) {
@@ -188,22 +229,36 @@ async function handleOwnerMessage(message, content) {
     }
   }
 
-  if (/^(help|bantuan)$/i.test(text)) {
-    return sock.sendMessage(jid, { text: ['Perintah owner:', '• #ID pesan → balas pelanggan', '• balas (reply) pesan terusan → balas pelanggan', '• acc <orderId> → setujui order', '• payment bearer|refresh|merchant|browser <nilai>'].join('\n') });
-  }
+  const help = ['Perintah owner:', '• #ID pesan → balas pelanggan', '• balas (reply) pesan terusan → balas pelanggan', '• acc <orderId> → setujui order', '• payment bearer|refresh|merchant|browser <nilai>'].join('\n');
+  if (/^(help|bantuan)$/i.test(text)) return sock.sendMessage(jid, { text: help });
+  return sock.sendMessage(jid, { text: `Pesan tidak dikenali sebagai perintah. Untuk membalas pelanggan tulis #ID pesan, atau reply pesan terusan.\n\n${help}` });
 }
 
-/** Customer images and videos are forwarded to the owner with a ticket id. Other messages are ignored. */
-async function forwardCustomerMedia(message, content) {
-  const kind = content.imageMessage ? 'image' : content.videoMessage ? 'video' : null;
-  if (!kind || !ownerJid) return;
+/**
+ * Customer text, images and videos are forwarded to the owner with a ticket id, and the customer
+ * gets an acknowledgement. Stickers, voice notes, reactions and other types are not forwarded.
+ */
+async function forwardCustomerMessage(message, content) {
+  if (!ownerJid) return;
+  const kind = content.imageMessage ? 'image' : content.videoMessage ? 'video' : textOf(content).trim() ? 'text' : null;
+  if (!kind) return;
   const jid = message.key.remoteJid;
-  const id = ticketFor(jid, message.pushName || '');
+  const phone = phoneJidOf(message);
+  const id = ticketFor(jid, message.pushName || '', phone);
+  const from = `${message.pushName ? `${message.pushName} ` : ''}${displayNumber(jid, phone)}`;
+  await acknowledge(id, jid, message.pushName || '');
+
+  if (kind === 'text') {
+    const sent = await sock.sendMessage(ownerJid, { text: [`📩 #${id} dari ${from}`, `“${textOf(content).trim()}”`, `Balas: #${id} pesan Anda (atau reply pesan ini)`].join('\n') });
+    if (sent?.key?.id) forwardedKeys.set(sent.key.id, id);
+    saveTickets();
+    return;
+  }
   try {
     const buffer = await downloadMediaMessage({ ...message, message: content }, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
     const originalCaption = (kind === 'image' ? content.imageMessage.caption : content.videoMessage.caption) || '';
     const caption = [
-      `📩 #${id} dari ${message.pushName ? `${message.pushName} ` : ''}${displayNumber(jid)}`,
+      `📩 #${id} dari ${from}`,
       originalCaption ? `“${originalCaption}”` : '',
       `Balas: #${id} pesan Anda (atau reply pesan ini)`,
     ].filter(Boolean).join('\n');
@@ -215,7 +270,7 @@ async function forwardCustomerMedia(message, content) {
     saveTickets();
   } catch (error) {
     console.error('[bot] forward failed:', error.message);
-    await sock.sendMessage(ownerJid, { text: `📩 #${id} dari ${displayNumber(jid)} mengirim ${kind === 'image' ? 'gambar' : 'video'}, tetapi gagal diteruskan (${error.message}).` }).catch(() => undefined);
+    await sock.sendMessage(ownerJid, { text: `📩 #${id} dari ${from} mengirim ${kind === 'image' ? 'gambar' : 'video'}, tetapi gagal diteruskan (${error.message}).` }).catch(() => undefined);
   }
 }
 
@@ -224,8 +279,10 @@ async function handleMessage(message) {
   if (!jid || message.key.fromMe) return;
   if (jid.endsWith('@g.us') || jid === 'status@broadcast' || jid.endsWith('@newsletter')) return;
   const content = unwrap(message);
-  if (isOwner(jid)) return handleOwnerMessage(message, content);
-  return forwardCustomerMedia(message, content);
+  if (content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage && Object.keys(content).length === 1) return;
+  if (isOwner(message)) return handleOwnerMessage(message, content);
+  console.log(`[bot] customer message (${Object.keys(content)[0] || 'unknown'}) from ${jid}`);
+  return forwardCustomerMessage(message, content);
 }
 
 // ── connection ───────────────────────────────────────────────────────────────

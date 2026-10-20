@@ -76,6 +76,16 @@ export function normalizeProduct(raw: any): Product {
   };
 }
 
+/**
+ * Store sections: free downloadable apps ("Aplikasi", label Available), paid licensed software
+ * such as DonasiX3 ("Lisensi"), and subscription services for developers.
+ */
+export type StoreGroup = 'app' | 'license' | 'developer';
+export function storeGroup(product: Pick<Product, 'price' | 'category' | 'platform' | 'slug'>): StoreGroup {
+  if (Number(product.price || 0) <= 0) return 'app';
+  return isSubscription(product) ? 'developer' : 'license';
+}
+
 export function isSubscription(product: Pick<Product, 'slug' | 'category' | 'platform'>) {
   return product.platform === 'API' || product.category === 'SaaS';
 }
@@ -131,7 +141,7 @@ function useSession() {
 
 const NAV = [
   { href: '/', label: 'Beranda', match: (p: string) => p === '/' },
-  { href: '/store', label: 'Aplikasi', match: (p: string) => p.startsWith('/store') || p.startsWith('/products') },
+  { href: '/store', label: 'Produk', match: (p: string) => p.startsWith('/store') || p.startsWith('/products') },
   { href: '/docs', label: 'Dokumentasi', match: (p: string) => p.startsWith('/docs') || p.startsWith('/console') },
   { href: '/status', label: 'Status', match: (p: string) => p.startsWith('/status') },
 ];
@@ -222,11 +232,11 @@ export function SiteHeader() {
 export function SiteFooter() {
   const { csWhatsapp } = useSiteConfig();
   const columns: { title: string; links: { href: string; label: string; external?: boolean }[] }[] = [
-    { title: 'Aplikasi', links: [
-      { href: '/products/donasix3', label: 'DonasiX3' },
-      { href: '/products/license-manager', label: 'License Manager' },
-      { href: '/products/releasehub', label: 'ReleaseHub' },
-      { href: '/store', label: 'Semua aplikasi' },
+    { title: 'Produk', links: [
+      { href: '/store?kategori=aplikasi', label: 'Aplikasi' },
+      { href: '/store?kategori=lisensi', label: 'Lisensi (DonasiX3)' },
+      { href: '/store?kategori=developer', label: 'Layanan developer' },
+      { href: '/store', label: 'Semua produk' },
     ] },
     { title: 'Developer', links: [
       { href: '/docs/license-manager', label: 'API Lisensi' },
