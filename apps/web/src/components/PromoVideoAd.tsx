@@ -135,8 +135,8 @@ export function PromoVideoAd() {
             autoPlay
             muted={muted}
             playsInline
-            controls
             preload="metadata"
+            onEnded={dismiss}
           />
         </div>
         <div className="promo-ad-footer">
