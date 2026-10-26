@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { PromoVideoAd } from './PromoVideoAd';
 
 /** Shared storefront pieces: header, footer, product helpers. */
 
@@ -287,11 +288,14 @@ export function SiteFooter() {
 }
 
 export function SiteLayout({ children }: { children: ReactNode }) {
+  const path = window.location.pathname;
+  const showPromoAd = path === '/' || path === '/store' || path.startsWith('/products/');
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />
+      {showPromoAd && <PromoVideoAd />}
     </div>
   );
 }
