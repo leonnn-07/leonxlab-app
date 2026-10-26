@@ -143,7 +143,7 @@ export function PromoVideoAd() {
           <button type="button" className="promo-ad-sound" onClick={enableSound} disabled={!muted}>
             {soundNeedsGesture ? 'Putar dengan suara' : muted ? 'Aktifkan suara' : 'Suara aktif'}
           </button>
-          <a href="/products/donasix3" className="promo-ad-cta">Lihat Fabiola</a>
+          <a href="https://leonxlab.app/products/fabiola" className="promo-ad-cta">LeonXLab</a>
         </div>
       </section>
     </div>

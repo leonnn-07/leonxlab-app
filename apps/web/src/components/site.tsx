@@ -288,14 +288,12 @@ export function SiteFooter() {
 }
 
 export function SiteLayout({ children }: { children: ReactNode }) {
-  const path = window.location.pathname;
-  const showPromoAd = path === '/' || path === '/store' || path.startsWith('/products/');
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />
-      {showPromoAd && <PromoVideoAd />}
+      {window.location.pathname === '/' && <PromoVideoAd />}
     </div>
   );
 }
