@@ -5,6 +5,7 @@ import { licenseService } from './licenseService.js';
 import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASIR_LIMITS, paymentLinkFor } from './pakasirService.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
+import { lxpayService } from './lxpayService.js';
 import { lmService } from './lmService.js';
 import { rhService } from './rhService.js';
 
@@ -66,7 +67,7 @@ const PAYMENT_WINDOW_MINUTES = Number(process.env.PAYMENT_WINDOW_MINUTES || 30);
 const GOPAY_WINDOW_MINUTES = Number(process.env.GOPAY_WINDOW_MINUTES || 10);
 
 export type PaymentView = {
-  provider: 'pakasir' | 'gopay';
+  provider: 'pakasir' | 'gopay' | 'lxpay';
   method: string;
   status: string;
   amount: number;
@@ -182,19 +183,50 @@ export const orderService = {
     );
 
     let fallbackReason: string | null = null;
-    if (isPakasirConfigured()) {
+    let lxpayReference: string | null = null;
+    let lxpayAmountWithCode = 0;
+
+    // Site checkout pays through LeonXLab's own LxPay gateway when the platform merchant exists.
+    const platform = await lxpayService.ensurePlatformMerchant(db);
+    if (platform) {
       try {
-        await createPakasirPayment(db, order);
+        const { transaction } = await lxpayService.createTransaction({
+          merchant: platform,
+          amount: order.total,
+          reference: `ord_${order.id}`,
+          metadata: { orderId: order.id, productSlug: product.slug, plan: order.plan },
+          expiresInMinutes: PAYMENT_WINDOW_MINUTES,
+        });
+        await db.run(
+          `INSERT INTO payments (id, orderId, provider, status, amount, currency, qrCode, metadata, createdAt, updatedAt, providerRef, method, fee, totalPayment, expiresAt, isSandbox)
+           VALUES (?, ?, 'lxpay', 'PENDING', ?, 'IDR', ?, ?, ?, ?, ?, 'qris', ?, ?, ?, 0)`,
+          [randomUUID(), order.id, order.total, transaction.qrisPayload, JSON.stringify({ orderId: order.id }), now, now, transaction.reference, transaction.feeAmount, transaction.amountWithCode, transaction.expiresAt],
+        );
+        await db.run("UPDATE orders SET paymentProvider = 'lxpay', paymentAmount = ?, paymentExpiresAt = ?, updatedAt = ? WHERE id = ?",
+          [transaction.amountWithCode, transaction.expiresAt, now, order.id]);
+        lxpayReference = transaction.reference;
+        lxpayAmountWithCode = transaction.amountWithCode;
       } catch (error) {
         fallbackReason = error instanceof Error ? error.message : String(error);
-        console.error('[checkout] Pakasir unavailable, using GoPay fallback:', fallbackReason);
+        console.error('[checkout] LxPay unavailable, using Pakasir/GoPay fallback:', fallbackReason);
       }
-    } else {
-      fallbackReason = 'Pakasir belum dikonfigurasi';
     }
-    if (fallbackReason) await createGopayPayment(db, order);
 
-    return { ok: true as const, orderId: order.id, dx3Code: order.dx3Code, payment: await this.currentPayment(order.id), fallbackReason };
+    if (!lxpayReference) {
+      if (isPakasirConfigured()) {
+        try {
+          await createPakasirPayment(db, order);
+        } catch (error) {
+          fallbackReason = error instanceof Error ? error.message : String(error);
+          console.error('[checkout] Pakasir unavailable, using GoPay fallback:', fallbackReason);
+        }
+      } else {
+        fallbackReason = 'Pakasir belum dikonfigurasi';
+      }
+      if (fallbackReason) await createGopayPayment(db, order);
+    }
+
+    return { ok: true as const, orderId: order.id, dx3Code: order.dx3Code, payment: await this.currentPayment(order.id), fallbackReason, lxpay: lxpayReference ? { reference: lxpayReference, amountWithCode: lxpayAmountWithCode } : null };
   },
 
   async currentPayment(orderId: string): Promise<PaymentView | null> {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { PromoVideoAd } from './PromoVideoAd';
 
 /** Shared storefront pieces: header, footer, product helpers. */
 
@@ -150,6 +151,7 @@ const DOCS = [
   { href: '/docs/license-manager', label: 'API Lisensi', note: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', note: 'ReleaseHub' },
   { href: '/console/releasehub', label: 'Konsol ReleaseHub', note: 'Kelola versi & file' },
+  { href: '/lxpay', label: 'LxPay Pembayaran', note: 'Masuk sebagai merchant LxPay' },
 ];
 
 function DocsMenu({ active }: { active: boolean }) {
@@ -292,6 +294,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />
+      {window.location.pathname === '/' && <PromoVideoAd />}
     </div>
   );
 }

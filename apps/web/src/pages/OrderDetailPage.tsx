@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import { AppIcon, CopyButton, SiteLayout, rupiah } from '../components/site';
 
 interface Payment {
-  provider: 'pakasir' | 'gopay';
+  provider: 'pakasir' | 'gopay' | 'lxpay';
   amount: number;
   fee: number;
   totalPayment: number;
@@ -257,6 +257,11 @@ export function OrderDetailPage() {
                 </div>
               </div>
             </div>
+            {payment.provider === 'lxpay' && (
+              <p className="mt-3 rounded bg-[#e5f1fb] px-3 py-2 text-[13px]">
+                Bayar tepat <b>{rupiah(payment.totalPayment)}</b> (termasuk kode unik) ke QRIS di atas. Halaman ini diperbarui sendiri setelah pembayaran masuk.
+              </p>
+            )}
             {payment.provider === 'gopay' && (
               <div className="mt-6 border-t border-[color:var(--line)] pt-5">
                 <p className="text-[13px] text-[color:var(--ink-2)]">Sudah bayar tapi belum terdeteksi? Kirim foto bukti pembayaran.</p>

@@ -9,6 +9,9 @@ import { config } from '../config.js';
 
 type ServiceAccount = { client_email: string; private_key: string; project_id?: string };
 
+const FIREBASE_CUSTOM_TOKEN_AUDIENCE =
+  'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit';
+
 let cached: ServiceAccount | null | undefined;
 
 function serviceAccount(): ServiceAccount | null {
@@ -43,7 +46,7 @@ export function mintCustomToken(uid: string, claims: Record<string, string | num
     {
       iss: sa.client_email,
       sub: sa.client_email,
-      aud: 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit',
+      aud: FIREBASE_CUSTOM_TOKEN_AUDIENCE,
       iat: now,
       exp: now + 3600,
       uid: uid.slice(0, 128),

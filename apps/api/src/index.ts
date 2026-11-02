@@ -18,6 +18,7 @@ import { configRoutes } from './routes/config.js';
 import { paymentRoutes } from './routes/payments.js';
 import { dx3Routes } from './routes/dx3.js';
 import { licenseManagerRoutes } from './routes/licenseManager.js';
+import { lxpayRoutes } from './routes/lxpay.js';
 import { releaseHubRoutes } from './routes/releaseHub.js';
 import { getStatus } from './services/statusService.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
@@ -60,6 +61,21 @@ const API_INDEX = {
         'POST /api/rh/v1/project/versions/:version/file-url       (Bearer rhk_live_…)  GitHub Release / URL publik',
         'POST /api/rh/v1/project/versions/:version/complete       (Bearer rhk_live_…)',
         'POST /api/rh/v1/project/versions/:version/publish        (Bearer rhk_live_…)',
+      ],
+    },
+    lxpay: {
+      ok: true,
+      name: 'LxPay Payment Gateway',
+      docs: '/docs/lxpay',
+      endpoints: [
+        'POST /api/lxpay/v1/transactions   (Bearer xpk_live_…)   create a PENDING QRIS transaction',
+        'GET  /api/lxpay/v1/transactions                  (Bearer xpk_live_…)   merchant transaction list',
+        'GET  /api/lxpay/v1/transactions/:reference       (Bearer xpk_live_…)   single transaction',
+        'POST /api/lxpay/v1/withdrawals                   (Bearer xpk_live_…)   request a withdrawal',
+        'GET  /api/lxpay/v1/withdrawals                   (Bearer xpk_live_…)   merchant withdrawal list',
+        'GET  /api/lxpay/portal/me                                       requireUser',
+        'POST /api/lxpay/portal/register                                 requireUser',
+        'POST /api/lxpay/admin/overview                                  requireAdmin',
       ],
     },
   },
@@ -111,6 +127,7 @@ export function createApp() {
   app.use('/api/customers', customerRoutes);
   app.use('/api/downloads', downloadRoutes);
   app.use('/api/config', configRoutes);
+app.use('/api/lxpay', lxpayRoutes);
   // Local fallback for public media when Supabase Storage is not configured (development).
   app.use('/api/media', express.static(localPublicDir, { fallthrough: false, maxAge: '7d', dotfiles: 'deny', index: false }));
   // Legacy upload URLs now go through the access-checked proof endpoint.

@@ -2,7 +2,6 @@ import { getDb, registerIdentifiers, type Db } from './connection.js';
 
 type Migration = { id: number; name: string; up: (db: Db) => Promise<void> };
 
-/** Translates the SQLite-flavoured DDL used below into Postgres where the two differ. */
 function ddl(db: Db, sql: string) {
   registerIdentifiers(sql);
   if (db.dialect === 'sqlite') return sql;
@@ -11,13 +10,10 @@ function ddl(db: Db, sql: string) {
 
 async function columnExists(db: Db, table: string, column: string) {
   if (db.dialect === 'sqlite') {
-    const cols = await db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+    const cols = await db.all(`PRAGMA table_info(${table})`);
     return cols.some((c) => c.name === column);
   }
-  const row = await db.get(
-    'SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
-    [table.toLowerCase(), column.toLowerCase()],
-  );
+  const row = await db.get('SELECT 1 AS present FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?', [table.toLowerCase(), column.toLowerCase()]);
   return Boolean(row);
 }
 
@@ -208,7 +204,6 @@ const BASE_SCHEMA = `
     updatedAt TEXT NOT NULL
   );
 `;
-
 const MIGRATIONS: Migration[] = [
   {
     id: 1,
@@ -229,7 +224,7 @@ const MIGRATIONS: Migration[] = [
         ['proofSubmittedAt', 'TEXT'], ['year', 'INTEGER'], ['licenseCode', 'TEXT'], ['licenseType', 'TEXT'],
         ['licenseExpiresAt', 'TEXT'], ['paymentAmount', 'REAL'], ['paymentExpiresAt', 'TEXT'],
         ['paymentMatchedAt', 'TEXT'], ['paymentTransactionId', 'TEXT'],
-      ] as const) {
+      ]) {
         await addColumnIfMissing(db, 'orders', column, definition);
       }
     },
@@ -243,7 +238,6 @@ const MIGRATIONS: Migration[] = [
       await addColumnIfMissing(db, 'orders', 'paymentProvider', 'TEXT');
       await addColumnIfMissing(db, 'orders', 'paidAt', 'TEXT');
       await addColumnIfMissing(db, 'orders', 'licenseRowId', 'TEXT');
-
       // Payments: provider transaction reference and amounts actually charged.
       await addColumnIfMissing(db, 'payments', 'providerRef', 'TEXT');
       await addColumnIfMissing(db, 'payments', 'method', 'TEXT');
@@ -252,18 +246,15 @@ const MIGRATIONS: Migration[] = [
       await addColumnIfMissing(db, 'payments', 'expiresAt', 'TEXT');
       await addColumnIfMissing(db, 'payments', 'paidAt', 'TEXT');
       await addColumnIfMissing(db, 'payments', 'isSandbox', 'INTEGER NOT NULL DEFAULT 0');
-
       // Licenses: link to the order that produced them, and the signing key used.
       await addColumnIfMissing(db, 'licenses', 'orderId', 'TEXT');
       await addColumnIfMissing(db, 'licenses', 'keyId', 'TEXT');
-
       // Device activations.
       await addColumnIfMissing(db, 'license_activations', 'deviceId', 'TEXT');
       await addColumnIfMissing(db, 'license_activations', 'deviceName', 'TEXT');
       await addColumnIfMissing(db, 'license_activations', 'secretHash', 'TEXT');
       await addColumnIfMissing(db, 'license_activations', 'lastValidatedAt', 'TEXT');
       await addColumnIfMissing(db, 'license_activations', 'deactivatedAt', 'TEXT');
-
       await db.exec(ddl(db, `
         CREATE TABLE IF NOT EXISTS webhook_events (
           id TEXT PRIMARY KEY,
@@ -313,7 +304,6 @@ const MIGRATIONS: Migration[] = [
           detail TEXT
         );
       `));
-
       const indexes = [
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_licenses_compact_code ON licenses(compactCode)',
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_licenses_order_id ON licenses(orderId)',
@@ -518,10 +508,115 @@ const MIGRATIONS: Migration[] = [
       await db.exec(ddl(db, 'CREATE TABLE IF NOT EXISTS wa_auth (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL)'));
     },
   },
+  {
+    id: 7,
+    name: 'lxpay-gateway',
+    async up(db) {
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS lxpay_merchants (
+          id TEXT PRIMARY KEY,
+          merchantId TEXT NOT NULL UNIQUE,
+          userId TEXT,
+          waNumber TEXT,
+          name TEXT NOT NULL,
+          businessName TEXT,
+          apiKey TEXT NOT NULL UNIQUE,
+          apiKeyLast4 TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          feeMode TEXT NOT NULL DEFAULT 'platform',
+          feePercent REAL NOT NULL DEFAULT 1,
+          withdrawFeeFlats INTEGER NOT NULL DEFAULT 1000,
+          apiWebhookUrl TEXT,
+          apiWebhookSecret TEXT,
+          balance REAL NOT NULL DEFAULT 0,
+          excluded INTEGER NOT NULL DEFAULT 0,
+          isPlatform INTEGER NOT NULL DEFAULT 0,
+          isLxpayStore INTEGER NOT NULL DEFAULT 0,
+          qrisPayload TEXT,
+          uniqueCodeEnabled INTEGER NOT NULL DEFAULT 1,
+          provider TEXT NOT NULL DEFAULT 'qrisstatik',
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lxpay_unique_codes (
+          code INTEGER PRIMARY KEY,
+          merchantId TEXT NOT NULL,
+          claimedAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS lxpay_transactions (
+          id TEXT PRIMARY KEY,
+          merchantId TEXT NOT NULL,
+          reference TEXT NOT NULL UNIQUE,
+          amount REAL NOT NULL,
+          uniqueCode INTEGER NOT NULL DEFAULT 0,
+          amountWithCode REAL NOT NULL,
+          qrisPayload TEXT,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          feeAmount REAL NOT NULL DEFAULT 0,
+          netAmount REAL NOT NULL DEFAULT 0,
+          payerPaid REAL,
+          providerRef TEXT,
+          channel TEXT,
+          metadata TEXT,
+          withdrawRef TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL,
+          paidAt TEXT,
+          completedAt TEXT,
+          cancelledAt TEXT,
+          deletedAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS lxpay_withdrawals (
+          id TEXT PRIMARY KEY,
+          merchantId TEXT NOT NULL,
+          reference TEXT NOT NULL UNIQUE,
+          amount REAL NOT NULL,
+          feeAmount REAL NOT NULL DEFAULT 0,
+          netAmount REAL NOT NULL DEFAULT 0,
+          bankCode TEXT NOT NULL DEFAULT 'QRIS',
+          accountIdentifier TEXT NOT NULL,
+          accountName TEXT,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          holdReleasedAt TEXT,
+          holdUpdatedAt TEXT,
+          holdRef TEXT,
+          processedAt TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL,
+          completedAt TEXT,
+          cancelledAt TEXT,
+          deletedAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS lxpay_name_banks (
+          id TEXT PRIMARY KEY,
+          bankCode TEXT NOT NULL UNIQUE,
+          bankName TEXT NOT NULL,
+          uriName TEXT,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lxpay_store (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+      `));
+      await addColumnIfMissing(db, 'lxpay_transactions', 'expiresAt', 'TEXT');
+      for (const sql of [
+        'CREATE INDEX IF NOT EXISTS idx_lxpay_tx_merchant ON lxpay_transactions(merchantId, createdAt)',
+        'CREATE INDEX IF NOT EXISTS idx_lxpay_tx_status ON lxpay_transactions(status)',
+        'CREATE INDEX IF NOT EXISTS idx_lxpay_wd_merchant ON lxpay_withdrawals(merchantId, createdAt)',
+        'CREATE INDEX IF NOT EXISTS idx_lxpay_wd_status ON lxpay_withdrawals(status)',
+        'CREATE INDEX IF NOT EXISTS idx_lxpay_merchants_user ON lxpay_merchants(userId)',
+      ]) await db.exec(ddl(db, sql));
+    },
+  },
 ];
-
 let migrated: Promise<void> | null = null;
-
 /**
  * A Db that executes nothing and only remembers the SQL it is given. Replaying an already-applied
  * migration against it registers that migration's camelCase column names, which Postgres folds to
@@ -533,20 +628,19 @@ function identifierRecorder(dialect: Db['dialect']): Db {
     dialect,
     async get(sql) { registerIdentifiers(sql); return undefined; },
     async all(sql) { registerIdentifiers(sql); return []; },
-    async run(sql) { registerIdentifiers(sql); return { changes: 0 } as Awaited<ReturnType<Db['run']>>; },
+    async run(sql) { registerIdentifiers(sql); return { changes: 0 }; },
     async exec(sql) { registerIdentifiers(sql); },
     async tx(fn) { return fn(recorder); },
-    async close() { /* nothing to close */ },
+    async close() { },
   };
   return recorder;
 }
-
 export function runMigrations(db: Db = getDb()) {
   if (!migrated) {
     migrated = (async () => {
       await db.exec('CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, appliedAt TEXT NOT NULL)');
       registerIdentifiers(BASE_SCHEMA);
-      const applied = new Set((await db.all<{ id: number }>('SELECT id FROM schema_migrations')).map((row) => Number(row.id)));
+      const applied = new Set((await db.all('SELECT id FROM schema_migrations')).map((row) => Number(row.id)));
       for (const migration of MIGRATIONS) {
         if (applied.has(migration.id)) {
           await migration.up(identifierRecorder(db.dialect));
@@ -565,7 +659,6 @@ export function runMigrations(db: Db = getDb()) {
   }
   return migrated;
 }
-
 /** For tests: forget that migrations ran (used together with setDb). */
 export function resetMigrationState() {
   migrated = null;
