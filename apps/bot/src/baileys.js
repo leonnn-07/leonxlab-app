@@ -7,7 +7,7 @@ import QRCode from 'qrcode';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
 import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
-import { createOutgoingMessageStore } from './outgoingMessageStore.js';
+import { createKvOutgoingMessageStore } from './outgoingMessageStore.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -39,11 +39,15 @@ let sock;
 let latestQr = '';
 let ready = false;
 let connectedAt = null;
-const outgoingMessages = createOutgoingMessageStore();
+const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
 
 async function sendMessage(jid, content, options) {
   const sent = await sock.sendMessage(jid, content, options);
-  outgoingMessages.save(sent?.key, sent?.message);
+  try {
+    await outgoingMessages.save(sent?.key, sent?.message);
+  } catch {
+    // Outbox persistence must not break sending; the merchant can poll status instead.
+  }
   return sent;
 }
 

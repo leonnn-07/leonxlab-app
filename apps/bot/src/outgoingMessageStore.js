@@ -1,13 +1,35 @@
+import { createFileKv, createAuthKv, chooseAuthStore } from './authStore.js';
+
 const DEFAULT_MAX_ENTRIES = 500;
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+const PREFIX = 'outmsg:';
 
 function keyOf(key) {
   if (!key?.id) return '';
   return `${key.remoteJid || ''}|${key.participant || ''}|${key.id}`;
 }
 
-/** Keeps a bounded, in-memory copy so Baileys can resend messages requested by recipient devices. */
-export function createOutgoingMessageStore({ maxEntries = DEFAULT_MAX_ENTRIES, ttlMs = DEFAULT_TTL_MS, now = Date.now } = {}) {
+function kvKey(id) {
+  return `${PREFIX}${id}`;
+}
+
+function encodeEntry(entry) {
+  return JSON.stringify(entry);
+}
+
+function decodeEntry(raw) {
+  try { return raw ? JSON.parse(raw) : null; } catch { return null; }
+}
+
+/**
+ * Outgoing message store so Baileys can resend messages requested by recipient devices.
+ *
+ * An in-memory Map is a write-through cache for fast local reads; an optional KV backend
+ * (Postgres wa_auth in production, file KV locally) persists entries so the outbox survives
+ * restarts. `save`/`get` are async: reads fall through to the KV store on a memory miss,
+ * which is what makes Baileys' `getMessage` resend work after a restart.
+ */
+export function createOutgoingMessageStore({ kv, maxEntries = DEFAULT_MAX_ENTRIES, ttlMs = DEFAULT_TTL_MS, now = Date.now } = {}) {
   const messages = new Map();
 
   const prune = () => {
@@ -19,22 +41,53 @@ export function createOutgoingMessageStore({ maxEntries = DEFAULT_MAX_ENTRIES, t
     while (messages.size > maxEntries) messages.delete(messages.keys().next().value);
   };
 
+  async function read(id) {
+    const mem = messages.get(id);
+    if (mem) return mem.message;
+    if (kv) {
+      const found = await kv.getMany([kvKey(id)]);
+      const entry = decodeEntry(found.get(kvKey(id)));
+      if (entry) {
+        messages.set(id, entry);
+        return entry.message;
+      }
+    }
+    return undefined;
+  }
+
+  async function write(id, entry) {
+    messages.delete(id);
+    messages.set(id, entry);
+    prune();
+    if (kv) {
+      try {
+        await kv.setMany([[kvKey(id), encodeEntry(entry)]]);
+      } catch (error) {
+        console.error('[bot] cannot persist outgoing message:', error.message);
+      }
+    }
+  }
+
   return {
-    save(key, message) {
+    async save(key, message) {
       const id = keyOf(key);
       if (!id || !message) return;
       prune();
-      messages.delete(id);
-      messages.set(id, { message, savedAt: now() });
-      prune();
+      await write(id, { message, savedAt: now() });
     },
-    get(key) {
+    async get(key) {
       prune();
-      return messages.get(keyOf(key))?.message;
+      return read(keyOf(key));
     },
     get size() {
       prune();
       return messages.size;
     },
   };
+}
+
+/** Build a store backed by the same KV as the WhatsApp auth store (Postgres or file). */
+export function createKvOutgoingMessageStore(env, dir) {
+  const kv = chooseAuthStore(env).kind === 'file' ? createFileKv(dir) : createAuthKv(env, dir);
+  return createOutgoingMessageStore({ kv });
 }

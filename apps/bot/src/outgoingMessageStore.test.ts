@@ -3,33 +3,33 @@ import { describe, expect, it } from 'vitest';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 
 describe('outgoing message retry store', () => {
-  it('retrieves by complete message key and keeps chats isolated', () => {
+  it('retrieves by complete message key and keeps chats isolated', async () => {
     const store = createOutgoingMessageStore();
     const message = { conversation: 'Payment received' };
-    store.save({ remoteJid: '628111@s.whatsapp.net', id: 'msg-1' }, message);
-    store.save({ remoteJid: '628222@s.whatsapp.net', id: 'msg-1' }, { conversation: 'Other chat' });
+    await store.save({ remoteJid: '628111@s.whatsapp.net', id: 'msg-1' }, message);
+    await store.save({ remoteJid: '628222@s.whatsapp.net', id: 'msg-1' }, { conversation: 'Other chat' });
 
-    expect(store.get({ remoteJid: '628111@s.whatsapp.net', id: 'msg-1' })).toBe(message);
-    expect(store.get({ remoteJid: '628222@s.whatsapp.net', id: 'msg-1' })).toEqual({ conversation: 'Other chat' });
-    expect(store.get({ remoteJid: '628333@s.whatsapp.net', id: 'msg-1' })).toBeUndefined();
+    expect(await store.get({ remoteJid: '628111@s.whatsapp.net', id: 'msg-1' })).toBe(message);
+    expect(await store.get({ remoteJid: '628222@s.whatsapp.net', id: 'msg-1' })).toEqual({ conversation: 'Other chat' });
+    expect(await store.get({ remoteJid: '628333@s.whatsapp.net', id: 'msg-1' })).toBeUndefined();
   });
 
-  it('evicts expired messages and enforces the configured capacity', () => {
+  it('evicts expired messages and enforces the configured capacity', async () => {
     let now = 1000;
     const store = createOutgoingMessageStore({ maxEntries: 2, ttlMs: 50, now: () => now });
     const key = (id: string) => ({ remoteJid: '628111@s.whatsapp.net', id });
 
-    store.save(key('1'), { conversation: 'one' });
+    await store.save(key('1'), { conversation: 'one' });
     now += 10;
-    store.save(key('2'), { conversation: 'two' });
+    await store.save(key('2'), { conversation: 'two' });
     now += 10;
-    store.save(key('3'), { conversation: 'three' });
+    await store.save(key('3'), { conversation: 'three' });
     expect(store.size).toBe(2);
-    expect(store.get(key('1'))).toBeUndefined();
+    expect(await store.get(key('1'))).toBeUndefined();
 
     now += 51;
-    expect(store.get(key('2'))).toBeUndefined();
-    expect(store.get(key('3'))).toBeUndefined();
+    expect(await store.get(key('2'))).toBeUndefined();
+    expect(await store.get(key('3'))).toBeUndefined();
     expect(store.size).toBe(0);
   });
 });
