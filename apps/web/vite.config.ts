@@ -11,6 +11,9 @@ export default defineConfig({
   envDir: path.resolve(__dirname, '../..'),
   plugins: [react()],
   resolve: {
+    // Prefer TS sources over the checked-in `.js` twins, which are stale compiled
+    // output for the API runtime and would otherwise shadow the real components.
+    extensions: ['.mjs', '.ts', '.tsx', '.jsx', '.js', '.mts', '.json'],
     alias: {
       '@': path.resolve(__dirname, './src'),
       '@shared': path.resolve(__dirname, '../../packages/shared/src'),
