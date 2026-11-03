@@ -45,6 +45,16 @@ export const config = {
   paymentHealthIntervalMs: Number(process.env.PAYMENT_HEALTH_INTERVAL_MS || 60000),
   paymentConfigSecret: process.env.PAYMENT_CONFIG_SECRET || '',
   qrisString: process.env.QRIS_STRING || process.env.VITE_QRIS_STRING || '00020101021126610014COM.GO-JEK.WWW01189360091436097590840210G6097590840303UMI51440014ID.CO.QRIS.WWW0215ID10264815910670303UMI5204573453033605802ID5925www.LeonXLab.app, Softwar6015JAKARTA SELATAN61051219062070703A016304B822',
+  // ── LxPay gateway (provider keys; a provider is only selectable once configured here) ──
+  lxpayProviders: {
+    midtrans: process.env.LXPAY_MIDTRANS_SERVER_KEY || '',
+    duitku: (process.env.LXPAY_DUITKU_MERCHANT_CODE && process.env.LXPAY_DUITKU_API_KEY) || '',
+    xendit: process.env.LXPAY_XENDIT_SECRET_KEY || '',
+    doku: (process.env.LXPAY_DOKU_CLIENT_ID && process.env.LXPAY_DOKU_SECRET_KEY) || '',
+    ipaymu: (process.env.LXPAY_IPAYMU_API_KEY && process.env.LXPAY_IPAYMU_VA) || '',
+    faspay: (process.env.LXPAY_FASPAY_USER_ID && process.env.LXPAY_FASPAY_PASSWORD) || '',
+    fasypay: (process.env.LXPAY_FASYPAY_MERCHANT_ID && process.env.LXPAY_FASYPAY_SECRET) || '',
+  },
 
   // ── License signing (Ed25519). Private keys live only on the server. ──────
   licenseProdPrivateKey: pem(process.env.LICENSE_PROD_PRIVATE_KEY),

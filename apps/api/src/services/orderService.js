@@ -5,6 +5,7 @@ import { licenseService } from './licenseService.js';
 import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASIR_LIMITS, paymentLinkFor } from './pakasirService.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
+import { lxpayService } from './lxpayService.js';
 import { lmService } from './lmService.js';
 import { rhService } from './rhService.js';
 const TEST_PLAN_PRICE = Number(process.env.TEST_PLAN_PRICE || PAKASIR_LIMITS.qris.min);
@@ -152,21 +153,48 @@ export const orderService = {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [order.id, order.customerId, order.productId, order.status, order.total, order.currency, order.dx3Code, order.title, order.organizer,
             order.waNumber, order.year, order.licenseType, order.plan, renewRef, now, now]);
         let fallbackReason = null;
-        if (isPakasirConfigured()) {
+        let lxpayReference = null;
+        let lxpayAmountWithCode = 0;
+
+        const platform = await lxpayService.ensurePlatformMerchant(db);
+        if (platform) {
             try {
-                await createPakasirPayment(db, order);
+                const { transaction } = await lxpayService.createTransaction({
+                    merchant: platform,
+                    amount: order.total,
+                    reference: 'ord_' + order.id,
+                    metadata: { orderId: order.id, productSlug: product.slug, plan: order.plan },
+                    expiresInMinutes: PAYMENT_WINDOW_MINUTES,
+                });
+                await db.run(`INSERT INTO payments (id, orderId, provider, status, amount, currency, qrCode, metadata, createdAt, updatedAt, providerRef, method, fee, totalPayment, expiresAt, isSandbox)
+                 VALUES (?, ?, 'lxpay', 'PENDING', ?, 'IDR', ?, ?, ?, ?, ?, 'qris', ?, ?, ?, 0)`, [randomUUID(), order.id, order.total, transaction.qrisPayload, JSON.stringify({ orderId: order.id }), now, now, transaction.reference, transaction.feeAmount, transaction.amountWithCode, transaction.expiresAt]);
+                await db.run("UPDATE orders SET paymentProvider = 'lxpay', paymentAmount = ?, paymentExpiresAt = ?, updatedAt = ? WHERE id = ?", [transaction.amountWithCode, transaction.expiresAt, now, order.id]);
+                lxpayReference = transaction.reference;
+                lxpayAmountWithCode = transaction.amountWithCode;
             }
             catch (error) {
                 fallbackReason = error instanceof Error ? error.message : String(error);
-                console.error('[checkout] Pakasir unavailable, using GoPay fallback:', fallbackReason);
+                console.error('[checkout] LxPay unavailable, using Pakasir/GoPay fallback:', fallbackReason);
             }
         }
-        else {
-            fallbackReason = 'Pakasir belum dikonfigurasi';
+
+        if (!lxpayReference) {
+            if (isPakasirConfigured()) {
+                try {
+                    await createPakasirPayment(db, order);
+                }
+                catch (error) {
+                    fallbackReason = error instanceof Error ? error.message : String(error);
+                    console.error('[checkout] Pakasir unavailable, using GoPay fallback:', fallbackReason);
+                }
+            }
+            else {
+                fallbackReason = 'Pakasir belum dikonfigurasi';
+            }
+            if (fallbackReason)
+                await createGopayPayment(db, order);
         }
-        if (fallbackReason)
-            await createGopayPayment(db, order);
-        return { ok: true, orderId: order.id, dx3Code: order.dx3Code, payment: await this.currentPayment(order.id), fallbackReason };
+        return { ok: true, orderId: order.id, dx3Code: order.dx3Code, payment: await this.currentPayment(order.id), fallbackReason, lxpay: lxpayReference ? { reference: lxpayReference, amountWithCode: lxpayAmountWithCode } : null };
     },
     async currentPayment(orderId) {
         const row = await getDb().get("SELECT * FROM payments WHERE orderId = ? AND status IN ('PENDING', 'PAID') ORDER BY CASE status WHEN 'PAID' THEN 0 ELSE 1 END, createdAt DESC LIMIT 1", [orderId]);
