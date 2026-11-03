@@ -151,6 +151,7 @@ const DOCS = [
   { href: '/docs/license-manager', label: 'API Lisensi', note: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', note: 'ReleaseHub' },
   { href: '/console/releasehub', label: 'Konsol ReleaseHub', note: 'Kelola versi & file' },
+  { href: '/lxpay', label: 'LxPay Pembayaran', note: 'Masuk sebagai merchant LxPay' },
 ];
 
 function DocsMenu({ active }: { active: boolean }) {

@@ -6,6 +6,7 @@ import { LicensesSection } from './admin/LicensesSection';
 import { AssignSection } from './admin/AssignSection';
 import { ProductsSection } from './admin/ProductsSection';
 import { PaymentsSection, SystemSection } from './admin/SettingsSection';
+import { LxPaySection } from './admin/LxPaySection';
 
 const SECTIONS = [
   { id: 'overview', label: 'Ringkasan' },
@@ -14,6 +15,7 @@ const SECTIONS = [
   { id: 'assign', label: 'Assign produk' },
   { id: 'products', label: 'Produk' },
   { id: 'payments', label: 'Pembayaran' },
+  { id: 'lxpay', label: 'LxPay' },
   { id: 'system', label: 'Sistem' },
 ] as const;
 type SectionId = (typeof SECTIONS)[number]['id'];
@@ -98,6 +100,7 @@ export function AdminDashboardPage() {
             {section === 'assign' && <AssignSection adminPhone={me.phone} />}
             {section === 'products' && <ProductsSection />}
             {section === 'payments' && <PaymentsSection />}
+            {section === 'lxpay' && <LxPaySection />}
             {section === 'system' && <SystemSection />}
           </div>
         </main>
