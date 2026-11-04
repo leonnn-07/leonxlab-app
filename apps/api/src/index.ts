@@ -148,6 +148,7 @@ export function createApp() {
   app.use('/api/customers', customerRoutes);
   app.use('/api/downloads', downloadRoutes);
   app.use('/api/config', configRoutes);
+  app.get(['/api/lxpay', '/api/lxpay/v1'], (_req, res) => res.json(API_INDEX.apis.lxpay));
   app.use('/api/lxpay', lxpayRoutes);
   // LxOTP: OTP deliveries against a prepaid balance.
   app.get(['/api/otp', '/api/otp/v1'], (_req, res) => res.json(API_INDEX.apis.otp));
