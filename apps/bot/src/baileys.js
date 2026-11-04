@@ -435,8 +435,11 @@ app.post('/api/send-otp', requireInternal, async (req, res) => {
   const phone = String(req.body?.phone || '').replace(/\D/g, '');
   const otp = String(req.body?.otp || '').trim();
   if (!phone || !otp) return res.status(400).json({ ok: false, message: 'Nomor dan OTP wajib diisi' });
+  // Callers that own the wording (the LxOTP service) pass a ready-to-send `text`; fall back to the
+  // built-in sentence so the plain store OTP flow keeps working unchanged.
+  const text = String(req.body?.text || '').trim() || `Kode OTP LeonXLab Anda: *${otp}*. Berlaku 5 menit. Jangan berikan kode ini kepada siapa pun.`;
   try {
-    await sendMessage(toJid(phone), { text: `Kode OTP LeonXLab Anda: *${otp}*. Berlaku 5 menit. Jangan berikan kode ini kepada siapa pun.` });
+    await sendMessage(toJid(phone), { text });
     return res.json({ ok: true, message: 'OTP terkirim via WhatsApp.' });
   } catch (error) {
     console.error('[bot] OTP send failed:', error.message);
