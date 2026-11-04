@@ -16,6 +16,8 @@ import { ReleaseHubConsolePage } from './pages/ReleaseHubConsolePage';
 import { StatusPage } from './pages/StatusPage';
 import { WhatsAppSetupPage } from './pages/WhatsAppSetupPage';
 import { LxPayPortal } from './pages/LxPayPortal';
+import { OtpPortal } from './pages/OtpPortal';
+import { OtpDocsPage } from './pages/OtpDocsPage';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -33,11 +35,13 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/input" element={<InputPage />} />
         <Route path="/docs/license-manager" element={<LicenseManagerDocsPage />} />
         <Route path="/docs/releasehub" element={<ReleaseHubDocsPage />} />
+        <Route path="/docs/otp" element={<OtpDocsPage />} />
         <Route path="/docs" element={<Navigate to="/docs/license-manager" replace />} />
         <Route path="/console/releasehub" element={<ReleaseHubConsolePage />} />
         <Route path="/status" element={<StatusPage />} />
         <Route path="/whatsapp-setup" element={<WhatsAppSetupPage />} />
         <Route path="/lxpay" element={<LxPayPortal />} />
+        <Route path="/console/otp" element={<OtpPortal />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>

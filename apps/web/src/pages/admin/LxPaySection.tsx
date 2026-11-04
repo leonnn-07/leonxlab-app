@@ -13,6 +13,8 @@ type MerchantRow = {
   provider: string;
   providerReady: boolean;
   qrisConfigured: boolean;
+  qrisPayload?: string | null;
+  apiWebhookUrl?: string | null;
   isPlatform: boolean;
   holdsStore: boolean;
   apiKeyLast4?: string | null;

@@ -6,6 +6,7 @@ import { SiteLayout } from './site';
 const DOC_PAGES = [
   { href: '/docs/license-manager', label: 'API Lisensi', product: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', product: 'ReleaseHub' },
+  { href: '/docs/otp', label: 'API OTP', product: 'LxOTP' },
 ];
 
 export function Code({ children, title }: { children: string; title?: string }) {

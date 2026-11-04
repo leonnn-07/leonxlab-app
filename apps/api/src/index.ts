@@ -20,6 +20,7 @@ import { dx3Routes } from './routes/dx3.js';
 import { licenseManagerRoutes } from './routes/licenseManager.js';
 import { lxpayRoutes } from './routes/lxpay.js';
 import { releaseHubRoutes } from './routes/releaseHub.js';
+import { otpRoutes } from './routes/otp.js';
 import { getStatus } from './services/statusService.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
@@ -78,6 +79,26 @@ const API_INDEX = {
         'POST /api/lxpay/admin/overview                                  requireAdmin',
       ],
     },
+    otp: {
+      ok: true,
+      name: 'LxOTP — OTP as a Service',
+      docs: '/docs/otp',
+      endpoints: [
+        'GET  /api/otp/services                                    public price list',
+        'GET  /api/otp/v1/me                              (Bearer otpk_live_…)   account + balance',
+        'GET  /api/otp/v1/balance                         (Bearer otpk_live_…)   current balance',
+        'POST /api/otp/v1/quote                           (Bearer otpk_live_…)   price for a quantity, charges nothing',
+        'POST /api/otp/v1/send-otp                        (Bearer otpk_live_…)   debit and deliver an OTP',
+        'POST /api/otp/v1/resend-otp                      (Bearer otpk_live_…)   send again for an existing order',
+        'POST /api/otp/v1/orders/:reference/verify        (Bearer otpk_live_…)   verify a code the user typed',
+        'GET  /api/otp/v1/orders                          (Bearer otpk_live_…)   order history',
+        'GET  /api/otp/v1/ledger                          (Bearer otpk_live_…)   balance movements',
+        'POST /api/otp/v1/topups                          (Bearer otpk_live_…)   create a QRIS top-up',
+        'GET  /api/otp/portal/me                                          requireUser',
+        'POST /api/otp/portal/register                                    requireUser',
+        'POST /api/otp/admin/accounts/:accountId/balance                  requireAdmin',
+      ],
+    },
   },
 };
 
@@ -127,7 +148,10 @@ export function createApp() {
   app.use('/api/customers', customerRoutes);
   app.use('/api/downloads', downloadRoutes);
   app.use('/api/config', configRoutes);
-app.use('/api/lxpay', lxpayRoutes);
+  app.use('/api/lxpay', lxpayRoutes);
+  // LxOTP: OTP deliveries against a prepaid balance.
+  app.get(['/api/otp', '/api/otp/v1'], (_req, res) => res.json(API_INDEX.apis.otp));
+  app.use('/api/otp', otpRoutes);
   // Local fallback for public media when Supabase Storage is not configured (development).
   app.use('/api/media', express.static(localPublicDir, { fallthrough: false, maxAge: '7d', dotfiles: 'deny', index: false }));
   // Legacy upload URLs now go through the access-checked proof endpoint.

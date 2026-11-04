@@ -150,7 +150,9 @@ const NAV = [
 const DOCS = [
   { href: '/docs/license-manager', label: 'API Lisensi', note: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', note: 'ReleaseHub' },
+  { href: '/docs/otp', label: 'API OTP WhatsApp', note: 'LxOTP' },
   { href: '/console/releasehub', label: 'Konsol ReleaseHub', note: 'Kelola versi & file' },
+  { href: '/console/otp', label: 'Konsol LxOTP', note: 'Saldo & kirim OTP' },
   { href: '/lxpay', label: 'LxPay Pembayaran', note: 'Masuk sebagai merchant LxPay' },
 ];
 
@@ -243,6 +245,7 @@ export function SiteFooter() {
     { title: 'Developer', links: [
       { href: '/docs/license-manager', label: 'API Lisensi' },
       { href: '/docs/releasehub', label: 'API Update & Installer' },
+      { href: '/docs/otp', label: 'API OTP' },
       { href: '/console/releasehub', label: 'Konsol ReleaseHub' },
       { href: '/status', label: 'Status layanan' },
     ] },

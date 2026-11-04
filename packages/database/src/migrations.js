@@ -618,6 +618,131 @@ const MIGRATIONS = [
                 await db.exec(ddl(db, sql));
         },
     },
+    {
+        id: 8,
+        name: 'otp-service',
+        async up(db) {
+            // OTP-as-a-service: prepaid balance per account, a priced service catalog with volume tiers,
+            // one row per OTP delivered (the code itself is only ever stored hashed), top-ups through QRIS
+            // and an append-only ledger so every rupiah of balance has a paper trail.
+            await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS otp_accounts (
+          id TEXT PRIMARY KEY,
+          accountId TEXT NOT NULL UNIQUE,
+          userId TEXT,
+          phone TEXT,
+          name TEXT NOT NULL,
+          email TEXT,
+          apiKey TEXT NOT NULL UNIQUE,
+          apiKeyLast4 TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          testMode INTEGER NOT NULL DEFAULT 0,
+          balance REAL NOT NULL DEFAULT 0,
+          currency TEXT NOT NULL DEFAULT 'IDR',
+          discountPercent REAL NOT NULL DEFAULT 0,
+          webhookUrl TEXT,
+          webhookSecret TEXT,
+          totalSent INTEGER NOT NULL DEFAULT 0,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_services (
+          id TEXT PRIMARY KEY,
+          code TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          channel TEXT NOT NULL DEFAULT 'whatsapp',
+          country TEXT NOT NULL DEFAULT 'ID',
+          description TEXT,
+          basePrice REAL NOT NULL,
+          costPrice REAL NOT NULL DEFAULT 0,
+          currency TEXT NOT NULL DEFAULT 'IDR',
+          status TEXT NOT NULL DEFAULT 'active',
+          senderName TEXT,
+          template TEXT,
+          sortOrder INTEGER NOT NULL DEFAULT 0,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_price_tiers (
+          id TEXT PRIMARY KEY,
+          serviceCode TEXT NOT NULL,
+          minQty INTEGER NOT NULL DEFAULT 1,
+          unitPrice REAL NOT NULL,
+          createdAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_orders (
+          id TEXT PRIMARY KEY,
+          reference TEXT NOT NULL UNIQUE,
+          accountId TEXT NOT NULL,
+          serviceCode TEXT NOT NULL,
+          channel TEXT NOT NULL DEFAULT 'whatsapp',
+          phone TEXT NOT NULL,
+          otpHash TEXT,
+          message TEXT,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          price REAL NOT NULL DEFAULT 0,
+          provider TEXT,
+          providerRef TEXT,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          expiresAt TEXT,
+          sentAt TEXT,
+          verifiedAt TEXT,
+          failedReason TEXT,
+          metadata TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_topups (
+          id TEXT PRIMARY KEY,
+          reference TEXT NOT NULL UNIQUE,
+          accountId TEXT NOT NULL,
+          amount REAL NOT NULL,
+          feeAmount REAL NOT NULL DEFAULT 0,
+          totalAmount REAL NOT NULL,
+          uniqueCode INTEGER NOT NULL DEFAULT 0,
+          qrisPayload TEXT,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          channel TEXT NOT NULL DEFAULT 'qris',
+          confirmedBy TEXT,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL,
+          expiresAt TEXT,
+          paidAt TEXT,
+          cancelledAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS otp_ledger (
+          id TEXT PRIMARY KEY,
+          accountId TEXT NOT NULL,
+          type TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          amount REAL NOT NULL,
+          balanceAfter REAL NOT NULL,
+          reference TEXT,
+          description TEXT,
+          actor TEXT,
+          metadata TEXT,
+          createdAt TEXT NOT NULL
+        );
+      `));
+            const otpIndexes = [
+                'CREATE INDEX IF NOT EXISTS idx_otp_orders_account ON otp_orders(accountId, createdAt)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_orders_status ON otp_orders(status)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_orders_reference ON otp_orders(reference)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_topups_account ON otp_topups(accountId, createdAt)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_topups_status ON otp_topups(status)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_ledger_account ON otp_ledger(accountId, createdAt)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_accounts_user ON otp_accounts(userId)',
+                'CREATE INDEX IF NOT EXISTS idx_otp_tiers_service ON otp_price_tiers(serviceCode, minQty)',
+            ];
+            for (const sql of otpIndexes)
+                await db.exec(ddl(db, sql));
+        },
+    },
 ];
 let migrated = null;
 /**
