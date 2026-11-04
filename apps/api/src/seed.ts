@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { getDb } from '@database/connection';
 import { slugify } from '@shared/utils';
 import { licenseService } from './services/licenseService.js';
+import { otpService } from './services/otpService.js';
 
 /**
  * The built-in DonasiX3 demo license. The desktop app embeds the same license (signed with the DEV
@@ -97,7 +98,20 @@ export async function seedDefaultData() {
     );
   }
 
+  await seedOtpCatalog();
   await seedDemoLicense();
+}
+
+/**
+ * The LxOTP price catalog has to exist before anyone can buy, so it is seeded at boot rather than
+ * on first admin visit — otherwise a fresh deploy serves an empty /api/otp/services.
+ */
+async function seedOtpCatalog() {
+  try {
+    await otpService.ensureCatalog();
+  } catch (error) {
+    console.warn('[seed] OTP catalog not seeded:', error instanceof Error ? error.message : error);
+  }
 }
 
 async function seedDemoLicense() {
