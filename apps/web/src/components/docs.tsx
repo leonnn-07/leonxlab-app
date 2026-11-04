@@ -7,6 +7,7 @@ const DOC_PAGES = [
   { href: '/docs/license-manager', label: 'API Lisensi', product: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', product: 'ReleaseHub' },
   { href: '/docs/otp', label: 'API OTP', product: 'LxOTP' },
+  { href: '/docs/otp/panduan', label: 'Panduan OTP', product: 'LxOTP' },
 ];
 
 export function Code({ children, title }: { children: string; title?: string }) {
@@ -49,12 +50,14 @@ export function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
   );
 }
 
-export function DocsShell({ current, title, intro, actions, sections, children }: {
+export function DocsShell({ current, title, intro, actions, sections, eyebrow = 'Dokumentasi API · v1 · publik', children }: {
   current: string;
   title: string;
   intro: string;
   actions: ReactNode;
   sections: readonly (readonly [string, string])[];
+  /** Overrides the "Dokumentasi API" label above the title for non-reference pages such as guides. */
+  eyebrow?: string;
   children: ReactNode;
 }) {
   return (
@@ -72,7 +75,7 @@ export function DocsShell({ current, title, intro, actions, sections, children }
           </div>
         </div>
         <div className="container-page py-8">
-          <div className="eyebrow">Dokumentasi API · v1 · publik</div>
+          <div className="eyebrow">{eyebrow}</div>
           <h1 className="mt-1 text-3xl font-semibold">{title}</h1>
           <p className="mt-3 max-w-3xl text-[15px] text-[color:var(--ink-2)]">{intro}</p>
           <div className="mt-5 flex flex-wrap gap-2">{actions}</div>

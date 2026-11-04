@@ -18,6 +18,7 @@ import { WhatsAppSetupPage } from './pages/WhatsAppSetupPage';
 import { LxPayPortal } from './pages/LxPayPortal';
 import { OtpPortal } from './pages/OtpPortal';
 import { OtpDocsPage } from './pages/OtpDocsPage';
+import { OtpGuidePage } from './pages/OtpGuidePage';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -36,6 +37,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/docs/license-manager" element={<LicenseManagerDocsPage />} />
         <Route path="/docs/releasehub" element={<ReleaseHubDocsPage />} />
         <Route path="/docs/otp" element={<OtpDocsPage />} />
+        <Route path="/docs/otp/panduan" element={<OtpGuidePage />} />
         <Route path="/docs" element={<Navigate to="/docs/license-manager" replace />} />
         <Route path="/console/releasehub" element={<ReleaseHubConsolePage />} />
         <Route path="/status" element={<StatusPage />} />
