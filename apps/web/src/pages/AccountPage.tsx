@@ -108,6 +108,7 @@ export function AccountPage() {
                 <p className="text-[13px] text-[color:var(--ink-2)]">0{String(user.phone || '').replace(/\D/g, '').replace(/^62/, '')}</p>
               </div>
               <div className="flex gap-2">
+                <a href="/organizations" className="btn-outline">Organisasi</a>
                 {user.isAdmin && <a href="/admin" className="btn-dark">Dashboard admin</a>}
                 <button className="btn-outline" onClick={() => void logout()}>Keluar</button>
               </div>

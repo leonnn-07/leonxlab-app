@@ -738,6 +738,62 @@ const MIGRATIONS: Migration[] = [
       ]) await db.exec(ddl(db, sql));
     },
   },
+  {
+    id: 9,
+    name: 'organizations-and-guest-download-links',
+    async up(db) {
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS organizations (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          type TEXT NOT NULL DEFAULT 'company',
+          status TEXT NOT NULL DEFAULT 'active',
+          createdBy TEXT NOT NULL,
+          createdAt TEXT NOT NULL,
+          updatedAt TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS organization_members (
+          id TEXT PRIMARY KEY,
+          organizationId TEXT NOT NULL,
+          userId TEXT,
+          phone TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'member',
+          status TEXT NOT NULL DEFAULT 'invited',
+          invitedBy TEXT NOT NULL,
+          createdAt TEXT NOT NULL,
+          joinedAt TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS organization_products (
+          organizationId TEXT NOT NULL,
+          productId TEXT NOT NULL,
+          assignedBy TEXT NOT NULL,
+          createdAt TEXT NOT NULL,
+          PRIMARY KEY (organizationId, productId)
+        );
+
+        CREATE TABLE IF NOT EXISTS guest_download_links (
+          id TEXT PRIMARY KEY,
+          organizationId TEXT NOT NULL,
+          productId TEXT NOT NULL,
+          tokenHash TEXT NOT NULL UNIQUE,
+          createdBy TEXT NOT NULL,
+          createdAt TEXT NOT NULL,
+          expiresAt TEXT NOT NULL,
+          revokedAt TEXT
+        );
+      `));
+      for (const sql of [
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_organization_members_org_phone ON organization_members(organizationId, phone)',
+        'CREATE INDEX IF NOT EXISTS idx_organization_members_user ON organization_members(userId, status)',
+        'CREATE INDEX IF NOT EXISTS idx_organization_members_phone ON organization_members(phone, status)',
+        'CREATE INDEX IF NOT EXISTS idx_organization_products_product ON organization_products(productId)',
+        'CREATE INDEX IF NOT EXISTS idx_guest_download_links_org ON guest_download_links(organizationId, createdAt)',
+        'CREATE INDEX IF NOT EXISTS idx_guest_download_links_product ON guest_download_links(productId, expiresAt)',
+      ]) await db.exec(ddl(db, sql));
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

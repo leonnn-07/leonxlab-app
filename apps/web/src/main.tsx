@@ -19,6 +19,7 @@ import { LxPayPortal } from './pages/LxPayPortal';
 import { OtpPortal } from './pages/OtpPortal';
 import { OtpDocsPage } from './pages/OtpDocsPage';
 import { OtpGuidePage } from './pages/OtpGuidePage';
+import { OrganizationsPage } from './pages/OrganizationsPage';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -30,6 +31,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/products/:slug" element={<ProductDetailPage />} />
         <Route path="/checkout" element={<Navigate to="/store" replace />} />
         <Route path="/account" element={<AccountPage />} />
+        <Route path="/organizations" element={<OrganizationsPage />} />
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/admin" element={<AdminDashboardPage />} />

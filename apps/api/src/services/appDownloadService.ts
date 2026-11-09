@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import bcrypt from 'bcryptjs';
 import { getDb } from '@database/connection';
@@ -86,6 +86,37 @@ async function githubDownload(url: string) {
   const found = body.assets?.find((a) => a.name === decodeURIComponent(asset));
   if (!found) throw new DownloadError('File tidak ditemukan di release GitHub', 404, 'source_missing');
   return { apiUrl: `https://api.github.com/repos/${owner}/${repo}/releases/assets/${found.id}`, headers: { ...headers, Accept: 'application/octet-stream' }, size: found.size };
+}
+
+async function streamProductDownload(productId: string, userId: string | null, phone: string | null, ip: string) {
+  const row = await getDb().get<DownloadRow>('SELECT * FROM product_downloads WHERE productId = ?', [productId]);
+  if (!row?.sourceType || !row.sourceRef) throw new DownloadError('File aplikasi belum tersedia', 404, 'no_file');
+
+  let body: NodeJS.ReadableStream;
+  let size: number | null = row.fileSize ? Number(row.fileSize) : null;
+  if (row.sourceType === 'storage') {
+    const object = await openPrivateObject(row.sourceRef);
+    if (!object) throw new DownloadError('File tidak ditemukan di storage', 404, 'source_missing');
+    body = object.body;
+    size = object.size ?? size;
+  } else {
+    let response: Response;
+    if (GITHUB_ASSET.test(row.sourceRef)) {
+      const asset = await githubDownload(row.sourceRef);
+      response = await fetch(asset.apiUrl, { headers: asset.headers, redirect: 'follow' });
+    } else {
+      response = await fetch(row.sourceRef, { redirect: 'follow' });
+    }
+    if (!response.ok || !response.body) throw new DownloadError(`Sumber file membalas HTTP ${response.status}`, 502, 'source_unavailable');
+    body = Readable.fromWeb(response.body as any);
+    size = Number(response.headers.get('content-length') || 0) || size;
+  }
+
+  const db = getDb();
+  await db.run('UPDATE product_downloads SET downloads = downloads + 1 WHERE productId = ?', [productId]);
+  await db.run('INSERT INTO download_logs (id, productId, userId, phone, ip, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
+    [randomUUID(), productId, userId, phone, ip, new Date().toISOString()]);
+  return { body, size, fileName: row.fileName || 'installer.exe' };
 }
 
 export const appDownloadService = {
@@ -192,33 +223,23 @@ export const appDownloadService = {
     sweepTickets();
     const ticket = tickets.get(token);
     if (!ticket || ticket.ip !== ip) throw new DownloadError('Link unduhan tidak berlaku. Unduh ulang dari leonxlab.app.', 410, 'ticket_invalid');
-    const row = await this.get(ticket.productId);
-    if (!row?.sourceType || !row.sourceRef) throw new DownloadError('File aplikasi belum tersedia', 404, 'no_file');
+    return streamProductDownload(ticket.productId, ticket.userId, ticket.phone, ip);
+  },
 
-    let body: NodeJS.ReadableStream;
-    let size: number | null = row.fileSize ? Number(row.fileSize) : null;
-    if (row.sourceType === 'storage') {
-      const object = await openPrivateObject(row.sourceRef);
-      if (!object) throw new DownloadError('File tidak ditemukan di storage', 404, 'source_missing');
-      body = object.body;
-      size = object.size ?? size;
-    } else {
-      let response: Response;
-      if (GITHUB_ASSET.test(row.sourceRef)) {
-        const asset = await githubDownload(row.sourceRef);
-        response = await fetch(asset.apiUrl, { headers: asset.headers, redirect: 'follow' });
-      } else {
-        response = await fetch(row.sourceRef, { redirect: 'follow' });
-      }
-      if (!response.ok || !response.body) throw new DownloadError(`Sumber file membalas HTTP ${response.status}`, 502, 'source_unavailable');
-      body = Readable.fromWeb(response.body as any);
-      size = Number(response.headers.get('content-length') || 0) || size;
-    }
-
-    const db = getDb();
-    await db.run('UPDATE product_downloads SET downloads = downloads + 1 WHERE productId = ?', [ticket.productId]);
-    await db.run('INSERT INTO download_logs (id, productId, userId, phone, ip, createdAt) VALUES (?, ?, ?, ?, ?, ?)',
-      [randomUUID(), ticket.productId, ticket.userId, ticket.phone, ip, new Date().toISOString()]);
-    return { body, size, fileName: row.fileName || 'installer.exe' };
+  /** Guest link uses a random bearer token; only its SHA-256 hash is persisted. */
+  async openGuestLink(token: string, ip: string) {
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const row = await getDb().get<{ productId: string }>(
+      `SELECT gl.productId FROM guest_download_links gl
+       JOIN organizations o ON o.id = gl.organizationId
+       JOIN organization_products op ON op.organizationId = gl.organizationId AND op.productId = gl.productId
+       JOIN organization_members m ON m.organizationId = gl.organizationId AND m.userId = gl.createdBy AND m.status = 'active'
+       JOIN products p ON p.id = gl.productId
+       WHERE gl.tokenHash = ? AND gl.revokedAt IS NULL AND gl.expiresAt > ?
+         AND o.status = 'active' AND p.status = 'published'`,
+      [tokenHash, new Date().toISOString()],
+    );
+    if (!row) throw new DownloadError('Link unduhan sudah kedaluwarsa atau dicabut.', 410, 'guest_link_invalid');
+    return streamProductDownload(row.productId, null, null, ip);
   },
 };

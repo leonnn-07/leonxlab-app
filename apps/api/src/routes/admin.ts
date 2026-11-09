@@ -13,6 +13,7 @@ import { qrDataUrl } from '../services/qrService.js';
 import { orderService } from '../services/orderService.js';
 import { entitlementService } from '../services/entitlementService.js';
 import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
+import { createOrganization, normalizeOrganizationPhone } from '../services/organizationService.js';
 
 export const adminRoutes = Router();
 
@@ -96,6 +97,104 @@ adminRoutes.get('/bot/qr', asyncRoute(async (_req, res) => {
   } catch {
     return res.status(503).json({ ok: false, message: 'Bot tidak merespons' });
   }
+}));
+
+adminRoutes.get('/organizations', asyncRoute(async (_req, res) => {
+  const db = getDb();
+  const organizations = await db.all(
+    `SELECT o.id, o.name, o.type, o.status, o.createdAt,
+            (SELECT COUNT(*) FROM organization_members m WHERE m.organizationId = o.id AND m.status = 'active') AS memberCount
+     FROM organizations o ORDER BY o.createdAt DESC`,
+  );
+  const ids = organizations.map((organization: { id: string }) => organization.id);
+  const products = ids.length
+    ? await db.all(
+      `SELECT op.organizationId, p.id, p.name, d.version, d.fileName, d.fileSize
+       FROM organization_products op
+       JOIN products p ON p.id = op.productId
+       LEFT JOIN product_downloads d ON d.productId = p.id
+       WHERE op.organizationId IN (${ids.map(() => '?').join(',')})
+       ORDER BY p.name`,
+      ids,
+    )
+    : [];
+  return res.json(organizations.map((organization: { id: string }) => ({
+    ...organization,
+    products: products.filter((product: { organizationId: string }) => product.organizationId === organization.id),
+  })));
+}));
+
+adminRoutes.post('/organizations', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    name: z.string().trim().min(2).max(120),
+    type: z.enum(['group', 'institution', 'organization', 'company']).default('company'),
+    managerPhone: z.string().trim().min(8).max(24).refine(
+      (value) => /^[1-9]\d{7,14}$/.test(normalizeOrganizationPhone(value)),
+      'Nomor pengelola tidak valid',
+    ),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: parsed.error.issues[0]?.message || 'Data organisasi tidak valid' });
+  const actor = String((req as any).user?.sub || 'admin');
+  const id = await createOrganization(getDb(), {
+    name: parsed.data.name,
+    type: parsed.data.type,
+    creatorUserId: actor,
+    managerPhone: parsed.data.managerPhone,
+  });
+  return res.status(201).json({ ok: true, id });
+}));
+
+adminRoutes.put('/organizations/:organizationId/products', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    productIds: z.array(z.string().min(1).max(80)).max(100).refine((ids) => new Set(ids).size === ids.length),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'Daftar produk tidak valid' });
+
+  const db = getDb();
+  const organizationId = String(req.params.organizationId);
+  const organization = await db.get("SELECT id FROM organizations WHERE id = ? AND status = 'active'", [organizationId]);
+  if (!organization) return res.status(404).json({ ok: false, error: 'Organisasi tidak ditemukan' });
+  const productIds = parsed.data.productIds;
+  const products = productIds.length
+    ? await db.all<{ id: string }>(
+      `SELECT p.id FROM products p JOIN product_downloads d ON d.productId = p.id
+       WHERE p.id IN (${productIds.map(() => '?').join(',')})
+         AND p.status = 'published' AND d.sourceType IS NOT NULL AND d.sourceRef IS NOT NULL`,
+      productIds,
+    )
+    : [];
+  if (products.length !== productIds.length) {
+    return res.status(400).json({ ok: false, error: 'Semua produk harus terbit dan memiliki file unduhan' });
+  }
+
+  const actor = String((req as any).user?.sub || 'admin');
+  const now = new Date().toISOString();
+  await db.tx(async (tx) => {
+    const current = await tx.all<{ productId: string }>(
+      'SELECT productId FROM organization_products WHERE organizationId = ?',
+      [organizationId],
+    );
+    const removed = current.map((row) => row.productId).filter((id) => !productIds.includes(id));
+    if (removed.length) {
+      await tx.run(
+        `UPDATE guest_download_links SET revokedAt = ?
+         WHERE organizationId = ? AND revokedAt IS NULL AND productId IN (${removed.map(() => '?').join(',')})`,
+        [now, organizationId, ...removed],
+      );
+    }
+    await tx.run('DELETE FROM organization_products WHERE organizationId = ?', [organizationId]);
+    for (const productId of productIds) {
+      await tx.run(
+        'INSERT INTO organization_products (organizationId, productId, assignedBy, createdAt) VALUES (?, ?, ?, ?)',
+        [organizationId, productId, actor, now],
+      );
+    }
+    await tx.run(
+      'INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [randomUUID(), `admin:${actor}`, 'ORGANIZATION_PRODUCTS_UPDATED', 'organization', organizationId, now, JSON.stringify({ productIds })],
+    );
+  });
+  return res.json({ ok: true });
 }));
 
 adminRoutes.get('/overview', asyncRoute(async (_req, res) => {

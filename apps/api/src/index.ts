@@ -21,6 +21,7 @@ import { licenseManagerRoutes } from './routes/licenseManager.js';
 import { lxpayRoutes } from './routes/lxpay.js';
 import { releaseHubRoutes } from './routes/releaseHub.js';
 import { otpRoutes } from './routes/otp.js';
+import { organizationRoutes } from './routes/organizations.js';
 import { getStatus } from './services/statusService.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
@@ -133,6 +134,7 @@ export function createApp() {
   });
   app.get(['/api', '/api/'], (_req, res) => res.json(API_INDEX));
   app.use('/api/auth', authRoutes);
+  app.use('/api/organizations', organizationRoutes);
   app.use('/api/products', productRoutes);
   app.use('/api/licenses', licenseRoutes);
   app.use('/api/orders', orderRoutes);

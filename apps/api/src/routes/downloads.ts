@@ -58,3 +58,32 @@ downloadRoutes.get('/t/:token', asyncRoute(async (req, res) => {
     throw error;
   }
 }));
+
+/** Unauthenticated, expiring bearer link created by an active organization member. */
+downloadRoutes.get('/guest/:token', asyncRoute(async (req, res) => {
+  const token = String(req.params.token);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return res.status(410).type('html').send('<!doctype html><meta charset="utf-8"><title>Link tidak berlaku</title><p>Link unduhan sudah kedaluwarsa atau dicabut.</p>');
+  }
+  try {
+    const file = await appDownloadService.openGuestLink(token, req.ip || '');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/"/g, '')}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (file.size) res.setHeader('Content-Length', String(file.size));
+    file.body.on('error', () => res.destroy());
+    file.body.pipe(res);
+  } catch (error) {
+    if (error instanceof DownloadError) {
+      return res.status(error.status).type('html').send(`<!doctype html><meta charset="utf-8"><title>Link tidak berlaku</title>
+<body style="font-family:Segoe UI,system-ui,sans-serif;background:#f3f3f3;display:grid;place-items:center;min-height:100vh;margin:0">
+<div style="background:#fff;border:1px solid #e5e5e5;border-radius:8px;padding:28px;max-width:420px">
+<h1 style="font-size:20px;margin:0 0 8px">Link unduhan tidak berlaku</h1>
+<p style="color:#5d5d5d;margin:0 0 16px">${error.message}</p>
+<a href="/organizations" style="background:#005fb8;color:#fff;padding:8px 16px;border-radius:4px;text-decoration:none">Buka LeonXLab</a></div></body>`);
+    }
+    throw error;
+  }
+}));

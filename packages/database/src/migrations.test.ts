@@ -14,7 +14,7 @@ describe('migrations on an existing database', () => {
     await runMigrations(db);
 
     // Columns that only exist in later migrations (ReleaseHub, app downloads, admin grants).
-    for (const name of ['apiKey', 'webhookSecret', 'projectId', 'passwordHash', 'sourceType', 'grantDays', 'rhProjectId']) {
+    for (const name of ['apiKey', 'webhookSecret', 'projectId', 'passwordHash', 'sourceType', 'grantDays', 'rhProjectId', 'organizationId', 'tokenHash']) {
       expect(knownIdentifier(name.toLowerCase())).toBe(name);
     }
     // Nothing was executed against the database itself.

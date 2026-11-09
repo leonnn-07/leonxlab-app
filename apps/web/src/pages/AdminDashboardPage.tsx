@@ -8,12 +8,14 @@ import { ProductsSection } from './admin/ProductsSection';
 import { PaymentsSection, SystemSection } from './admin/SettingsSection';
 import { LxPaySection } from './admin/LxPaySection';
 import { OtpSection } from './admin/OtpSection';
+import { OrganizationsSection } from './admin/OrganizationsSection';
 
 const SECTIONS = [
   { id: 'overview', label: 'Ringkasan' },
   { id: 'orders', label: 'Pesanan' },
   { id: 'licenses', label: 'Lisensi' },
   { id: 'assign', label: 'Assign produk' },
+  { id: 'organizations', label: 'Organisasi' },
   { id: 'products', label: 'Produk' },
   { id: 'payments', label: 'Pembayaran' },
   { id: 'lxpay', label: 'LxPay' },
@@ -100,6 +102,7 @@ export function AdminDashboardPage() {
             {section === 'orders' && <OrdersSection />}
             {section === 'licenses' && <LicensesSection go={go} />}
             {section === 'assign' && <AssignSection adminPhone={me.phone} />}
+            {section === 'organizations' && <OrganizationsSection />}
             {section === 'products' && <ProductsSection />}
             {section === 'payments' && <PaymentsSection />}
             {section === 'lxpay' && <LxPaySection />}
