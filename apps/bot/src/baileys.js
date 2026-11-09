@@ -7,7 +7,7 @@ import QRCode from 'qrcode';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
 import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
-import { createKvOutgoingMessageStore } from './outgoingMessageStore.js';
+import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.

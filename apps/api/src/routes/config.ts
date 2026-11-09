@@ -28,9 +28,20 @@ configRoutes.post('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) =
   if (!isAdminSession(readSession(req)) && !keyMatches(req.body?.key)) return res.status(401).json({ ok: false, message: 'Kunci setup salah' });
   try {
     const response = await fetch(`${config.botBaseUrl}/bot/qr`, { headers: { 'X-Internal-Secret': config.internalApiSecret }, signal: AbortSignal.timeout(5000) });
+    if (response.status === 403) {
+      // The bot is up but rejected the shared secret: INTERNAL_API_SECRET differs between API and bot (or is empty).
+      console.error(`[whatsapp-setup] bot at ${config.botBaseUrl} rejected X-Internal-Secret (HTTP 403); internal secret configured: ${Boolean(config.internalApiSecret)}`);
+      return res.status(503).json({ ok: false, message: 'Bot WhatsApp menolak autentikasi internal (INTERNAL_API_SECRET tidak cocok). Periksa log Heroku.' });
+    }
+    if (!response.ok) {
+      console.error(`[whatsapp-setup] bot at ${config.botBaseUrl} answered HTTP ${response.status} for /bot/qr`);
+      return res.status(503).json({ ok: false, message: `Bot WhatsApp mengembalikan error (HTTP ${response.status}). Periksa log Heroku.` });
+    }
     const body = await response.json() as { ready?: boolean; qr?: string | null; connectedAt?: string | null };
     return res.json({ ok: true, ready: Boolean(body.ready), connectedAt: body.connectedAt || null, image: body.qr ? await qrDataUrl(body.qr) : null });
-  } catch {
+  } catch (error) {
+    const cause = (error as { cause?: { code?: string } })?.cause?.code || (error as Error)?.name || 'error';
+    console.error(`[whatsapp-setup] cannot reach bot at ${config.botBaseUrl}: ${cause} ${(error as Error)?.message || ''}`.trim());
     return res.status(503).json({ ok: false, message: 'Layanan WhatsApp (bot) tidak merespons. Periksa log Heroku.' });
   }
 }));
