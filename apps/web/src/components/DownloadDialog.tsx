@@ -8,14 +8,20 @@ type App = { slug: string; name: string; icon: string | null; publisher?: string
  * Download flow for protected store apps: sign in on leonxlab.app, enter the install password when
  * the app has one, then the browser receives a 60-second link that only works from this device.
  */
-export function DownloadDialog({ app, onClose }: { app: App; onClose: () => void }) {
+export function DownloadDialog({ app, onClose, guestToken }: { app: App; onClose: () => void; guestToken?: string }) {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [started, setStarted] = useState(false);
 
-  const checkSession = () => fetch('/api/auth/me', { credentials: 'include' }).then((r) => setSignedIn(r.ok)).catch(() => setSignedIn(false));
+  const checkSession = () => {
+    if (guestToken) {
+      setSignedIn(true);
+      return;
+    }
+    return fetch('/api/auth/me', { credentials: 'include' }).then((r) => setSignedIn(r.ok)).catch(() => setSignedIn(false));
+  };
   useEffect(() => { void checkSession(); }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
@@ -28,9 +34,10 @@ export function DownloadDialog({ app, onClose }: { app: App; onClose: () => void
     setBusy(true);
     setMessage('');
     try {
-      const response = await fetch(`/api/downloads/apps/${app.slug}/ticket`, {
+      const response = await fetch(guestToken ? `/api/downloads/guest/${guestToken}/ticket` : `/api/downloads/apps/${app.slug}/ticket`, {
         method: 'POST',
         credentials: 'include',
+        referrerPolicy: 'no-referrer',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(password ? { password } : {}),
       });

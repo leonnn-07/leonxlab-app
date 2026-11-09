@@ -29,6 +29,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/store" element={<StorePage />} />
         <Route path="/products" element={<Navigate to="/store" replace />} />
         <Route path="/products/:slug" element={<ProductDetailPage />} />
+        <Route path="/productkey/:token" element={<ProductDetailPage guestMode />} />
         <Route path="/checkout" element={<Navigate to="/store" replace />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/organizations" element={<OrganizationsPage />} />

@@ -30,7 +30,7 @@ type DownloadRow = {
 export type Requester = { userId: string; phone: string; isAdmin: boolean; ip: string };
 
 const TICKET_TTL_MS = 60_000;
-const tickets = new Map<string, { productId: string; userId: string; phone: string; ip: string; expiresAt: number }>();
+const tickets = new Map<string, { productId: string; userId: string | null; phone: string | null; ip: string; expiresAt: number }>();
 
 function sweepTickets() {
   const now = Date.now();
@@ -226,20 +226,51 @@ export const appDownloadService = {
     return streamProductDownload(ticket.productId, ticket.userId, ticket.phone, ip);
   },
 
-  /** Guest link uses a random bearer token; only its SHA-256 hash is persisted. */
-  async openGuestLink(token: string, ip: string) {
+  /** Guest links use a random bearer token; only its SHA-256 hash is persisted. */
+  async getGuestLinkProduct(token: string) {
     const tokenHash = createHash('sha256').update(token).digest('hex');
-    const row = await getDb().get<{ productId: string }>(
-      `SELECT gl.productId FROM guest_download_links gl
+    const row = await getDb().get(
+      `SELECT p.*, o.name AS organizationName,
+              d.version AS downloadVersion, d.fileName AS downloadFileName,
+              d.fileSize AS downloadFileSize, d.passwordHash AS downloadPasswordHash,
+              d.access AS downloadAccess, d.sourceType AS downloadSourceType, d.sourceRef AS downloadSourceRef
+       FROM guest_download_links gl
        JOIN organizations o ON o.id = gl.organizationId
        JOIN organization_products op ON op.organizationId = gl.organizationId AND op.productId = gl.productId
        JOIN organization_members m ON m.organizationId = gl.organizationId AND m.userId = gl.createdBy AND m.status = 'active'
        JOIN products p ON p.id = gl.productId
+       JOIN product_downloads d ON d.productId = p.id
        WHERE gl.tokenHash = ? AND gl.revokedAt IS NULL AND gl.expiresAt > ?
-         AND o.status = 'active' AND p.status = 'published'`,
+         AND o.status = 'active' AND p.status = 'published'
+         AND d.sourceType IS NOT NULL AND d.sourceRef IS NOT NULL`,
       [tokenHash, new Date().toISOString()],
     );
     if (!row) throw new DownloadError('Link unduhan sudah kedaluwarsa atau dicabut.', 410, 'guest_link_invalid');
-    return streamProductDownload(row.productId, null, null, ip);
+    const download = publicDownloadInfo({
+      productId: row.id,
+      version: row.downloadVersion,
+      fileName: row.downloadFileName,
+      fileSize: row.downloadFileSize,
+      passwordHash: row.downloadPasswordHash,
+      access: row.downloadAccess,
+      sourceType: row.downloadSourceType,
+      sourceRef: row.downloadSourceRef,
+    } as DownloadRow);
+    const { downloadVersion, downloadFileName, downloadFileSize, downloadPasswordHash, downloadAccess, downloadSourceType, downloadSourceRef, ...product } = row;
+    return { ...product, plans: [], download };
+  },
+
+  async issueGuestTicket(token: string, ip: string) {
+    const product = await this.getGuestLinkProduct(token);
+    sweepTickets();
+    const ticket = randomBytes(24).toString('base64url');
+    tickets.set(ticket, { productId: product.id, userId: null, phone: null, ip, expiresAt: Date.now() + TICKET_TTL_MS });
+    return { url: `/api/downloads/t/${ticket}`, expiresIn: TICKET_TTL_MS / 1000 };
+  },
+
+  /** Backward-compatible direct download for guest links created before the product landing page. */
+  async openGuestLink(token: string, ip: string) {
+    const product = await this.getGuestLinkProduct(token);
+    return streamProductDownload(product.id, null, null, ip);
   },
 };

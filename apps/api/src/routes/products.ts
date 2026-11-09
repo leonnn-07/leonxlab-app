@@ -16,13 +16,15 @@ const IMAGE = /^data:image\/(png|jpe?g|webp);base64,([A-Za-z0-9+/=]+)$/;
 
 productRoutes.get('/', asyncRoute(async (req, res) => {
   const db = getDb();
-  // ?all=1 (admin only) also returns archived products.
-  const includeArchived = req.query.all === '1' && isAdminSession(readSession(req));
-  let rows = await db.all(`SELECT * FROM products${includeArchived ? '' : " WHERE status != 'archived'"} ORDER BY sortOrder ASC, createdAt ASC`);
+  // ?all=1 (admin only) also returns archived and organization-only products.
+  const adminView = isAdminSession(readSession(req));
+  const includeArchived = req.query.all === '1' && adminView;
+  const filter = includeArchived ? '' : ` WHERE status != 'archived'${adminView ? '' : ' AND storeVisible = 1'}`;
+  let rows = await db.all(`SELECT * FROM products${filter} ORDER BY sortOrder ASC, createdAt ASC`);
   if (!rows.length) {
     try {
       await seedDefaultData();
-      rows = await db.all("SELECT * FROM products WHERE status != 'archived' ORDER BY sortOrder ASC, createdAt ASC");
+      rows = await db.all(`SELECT * FROM products${filter} ORDER BY sortOrder ASC, createdAt ASC`);
     } catch (error) {
       console.error('[products] Failed to self-heal product seed:', error);
     }
@@ -33,7 +35,9 @@ productRoutes.get('/', asyncRoute(async (req, res) => {
 
 productRoutes.get('/:slug', asyncRoute(async (req, res) => {
   const product = await getDb().get('SELECT * FROM products WHERE slug = ?', [req.params.slug]);
-  if (!product) return res.status(404).json({ error: 'Product not found' });
+  if (!product || (!isAdminSession(readSession(req)) && Number(product.storeVisible) !== 1)) {
+    return res.status(404).json({ error: 'Product not found' });
+  }
   const downloads = await appDownloadService.infoMap();
   return res.json({ ...product, plans: plansForProduct(product), download: downloads.get(product.id) || null });
 }));
@@ -51,6 +55,7 @@ productRoutes.post('/', requireAdmin, asyncRoute(async (req, res) => {
     features: z.array(z.string()).default([]),
     screenshots: z.array(z.string().url()).default([]),
     testModeEnabled: z.boolean().default(false),
+    storeVisible: z.boolean().default(true),
   });
 
   const parsed = schema.safeParse(req.body);
@@ -59,11 +64,11 @@ productRoutes.post('/', requireAdmin, asyncRoute(async (req, res) => {
   const productId = randomUUID();
   const now = new Date().toISOString();
   await getDb().run(
-    `INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, testModeEnabled, createdAt, updatedAt)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO products (id, slug, name, description, category, platform, version, price, currency, status, features, screenshots, testModeEnabled, storeVisible, createdAt, updatedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [productId, slugify(parsed.data.name), parsed.data.name, parsed.data.description, parsed.data.category, parsed.data.platform, parsed.data.version,
       parsed.data.price, parsed.data.currency, parsed.data.status, JSON.stringify(parsed.data.features), JSON.stringify(parsed.data.screenshots),
-      parsed.data.testModeEnabled ? 1 : 0, now, now],
+      parsed.data.testModeEnabled ? 1 : 0, parsed.data.storeVisible ? 1 : 0, now, now],
   );
   return res.status(201).json({ ok: true, productId });
 }));
@@ -77,6 +82,7 @@ productRoutes.patch('/:id', requireAdmin, asyncRoute(async (req, res) => {
     features: z.array(z.string()).optional(),
     screenshots: z.array(MediaUrl).max(12).optional(),
     testModeEnabled: z.boolean().optional(),
+    storeVisible: z.boolean().optional(),
     tagline: z.string().max(120).optional(),
     publisher: z.string().max(80).optional(),
     category: z.enum(['Desktop Software', 'SaaS', 'Utilities', 'Event Software', 'Other']).optional(),
@@ -90,7 +96,7 @@ productRoutes.patch('/:id', requireAdmin, asyncRoute(async (req, res) => {
   const values: unknown[] = [];
   for (const [field, value] of Object.entries(parsed.data)) {
     fields.push(`${field} = ?`);
-    values.push(['features', 'screenshots'].includes(field) ? JSON.stringify(value) : field === 'testModeEnabled' ? (value ? 1 : 0) : value);
+    values.push(['features', 'screenshots'].includes(field) ? JSON.stringify(value) : ['testModeEnabled', 'storeVisible'].includes(field) ? (value ? 1 : 0) : value);
   }
   fields.push('updatedAt = ?');
   values.push(new Date().toISOString(), req.params.id);

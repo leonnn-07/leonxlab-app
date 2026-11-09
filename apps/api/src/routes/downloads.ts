@@ -59,22 +59,51 @@ downloadRoutes.get('/t/:token', asyncRoute(async (req, res) => {
   }
 }));
 
-/** Unauthenticated, expiring bearer link created by an active organization member. */
+/** Public product details available through an unexpired organization guest link. */
+downloadRoutes.get('/guest/:token/info', asyncRoute(async (req, res) => {
+  const token = String(req.params.token);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return res.status(410).json({ ok: false, error: 'guest_link_invalid', message: 'Link unduhan sudah kedaluwarsa atau dicabut.' });
+  }
+  try {
+    const product = await appDownloadService.getGuestLinkProduct(token);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    return res.json(product);
+  } catch (error) {
+    return fail(res, error);
+  }
+}));
+
+/** Unauthenticated guest download, available only through a valid organization guest link. */
+downloadRoutes.post('/guest/:token/ticket', ticketLimiter, asyncRoute(async (req, res) => {
+  const token = String(req.params.token);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    return res.status(410).json({ ok: false, error: 'guest_link_invalid', message: 'Link unduhan sudah kedaluwarsa atau dicabut.' });
+  }
+  try {
+    const ticket = await appDownloadService.issueGuestTicket(token, req.ip || '');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return res.json({ ok: true, ...ticket });
+  } catch (error) {
+    return fail(res, error);
+  }
+}));
+
+/** Redirect legacy guest links to the product landing page instead of downloading immediately. */
 downloadRoutes.get('/guest/:token', asyncRoute(async (req, res) => {
   const token = String(req.params.token);
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
     return res.status(410).type('html').send('<!doctype html><meta charset="utf-8"><title>Link tidak berlaku</title><p>Link unduhan sudah kedaluwarsa atau dicabut.</p>');
   }
   try {
-    const file = await appDownloadService.openGuestLink(token, req.ip || '');
-    res.setHeader('Content-Type', 'application/octet-stream');
-    res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/"/g, '')}"`);
+    await appDownloadService.getGuestLinkProduct(token);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    if (file.size) res.setHeader('Content-Length', String(file.size));
-    file.body.on('error', () => res.destroy());
-    file.body.pipe(res);
+    return res.redirect(302, `/productkey/${token}`);
   } catch (error) {
     if (error instanceof DownloadError) {
       return res.status(error.status).type('html').send(`<!doctype html><meta charset="utf-8"><title>Link tidak berlaku</title>

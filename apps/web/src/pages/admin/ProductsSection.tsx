@@ -8,6 +8,7 @@ type Product = {
   id: string; slug: string; name: string; description: string; category: string; platform: string; version: string; price: number;
   status: 'draft' | 'published' | 'archived'; features: string | string[]; screenshots: string | string[]; icon: string | null;
   tagline: string | null; publisher: string | null; sortOrder: number; testModeEnabled: number | boolean;
+  storeVisible: number | boolean;
   download: { fileName: string | null } | null;
 };
 
@@ -28,6 +29,7 @@ function InfoEditor({ product, onSaved }: { product: Product; onSaved: () => voi
     name: product.name, tagline: product.tagline || '', publisher: product.publisher || 'LeonXLab', description: product.description,
     category: product.category, platform: product.platform, version: product.version, price: String(product.price ?? 0),
     status: product.status, features: list(product.features).join('\n'), sortOrder: String(product.sortOrder ?? 0), testModeEnabled: Boolean(Number(product.testModeEnabled)),
+    storeVisible: Boolean(Number(product.storeVisible)),
   }));
   const [message, setMessage] = useState({ text: '', tone: 'info' as 'info' | 'error' | 'success' });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
@@ -38,7 +40,7 @@ function InfoEditor({ product, onSaved }: { product: Product; onSaved: () => voi
       await adminFetch(`/api/products/${product.id}`, { method: 'PATCH', json: {
         name: form.name, tagline: form.tagline, publisher: form.publisher, description: form.description, category: form.category,
         platform: form.platform, version: form.version, price: Number(form.price || 0), status: form.status, sortOrder: Number(form.sortOrder || 0),
-        features: form.features.split('\n').map((f) => f.trim()).filter(Boolean), testModeEnabled: form.testModeEnabled,
+        features: form.features.split('\n').map((f) => f.trim()).filter(Boolean), testModeEnabled: form.testModeEnabled, storeVisible: form.storeVisible,
       } });
       setMessage({ text: 'Tersimpan.', tone: 'success' });
       onSaved();
@@ -63,7 +65,12 @@ function InfoEditor({ product, onSaved }: { product: Product; onSaved: () => voi
       </Field>
       <Field label="Status">
         <select className="input" value={form.status} onChange={(e) => set({ status: e.target.value as Product['status'] })}>
-          <option value="published">Tampil di toko</option><option value="draft">Draft (tersembunyi)</option><option value="archived">Arsip</option>
+          <option value="published">Terbit</option><option value="draft">Draft (tersembunyi)</option><option value="archived">Arsip</option>
+        </select>
+      </Field>
+      <Field label="Akses produk" hint="Produk khusus organisasi tetap perlu ditetapkan pada organisasi di menu Organisasi.">
+        <select className="input" value={form.storeVisible ? 'store' : 'organization'} onChange={(e) => set({ storeVisible: e.target.value === 'store' })}>
+          <option value="store">Toko dan organisasi</option><option value="organization">Khusus organisasi</option>
         </select>
       </Field>
       <Field label="Urutan di toko" hint="Angka kecil tampil lebih dulu."><input className="input" type="number" min={0} value={form.sortOrder} onChange={(e) => set({ sortOrder: e.target.value })} /></Field>

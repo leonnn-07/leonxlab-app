@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { openSqlite, setDb, type Db } from '@database/connection';
 import { resetMigrationState, runMigrations } from '@database/migrations';
 import { config } from '../config.js';
-import { adminRoutes } from './admin.js';
+import { adminRoutes } from './admin.ts';
 import { downloadRoutes } from './downloads.js';
 import { organizationRoutes } from './organizations.js';
 
@@ -116,6 +116,7 @@ describe('organization access and guest download links', () => {
     expect(linkResponse.status).toBe(201);
     const link = await linkResponse.json() as { url: string; expiresAt: string };
     const token = new URL(link.url).pathname.split('/').pop()!;
+    expect(new URL(link.url).pathname).toBe(`/productkey/${token}`);
     const guestUrl = `http://127.0.0.1:${port}/api/downloads/guest/${token}`;
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const saved = await db.get<{ tokenHash: string }>('SELECT tokenHash FROM guest_download_links WHERE productId = ?', ['downloadable-product']);
@@ -130,10 +131,25 @@ describe('organization access and guest download links', () => {
       return originalFetch(input, init);
     }) as typeof fetch;
     try {
-      const downloaded = await fetch(guestUrl);
-      expect(downloaded.status).toBe(200);
-      expect(await downloaded.text()).toBe('test installer file');
-      expect(downloaded.headers.get('cache-control')).toBe('no-store');
+      const infoResponse = await fetch(`http://127.0.0.1:${port}/api/downloads/guest/${token}/info`);
+      expect(infoResponse.status).toBe(200);
+      expect(await infoResponse.json()).toMatchObject({
+        slug: 'downloadable-product',
+        organizationName: 'Test Institution',
+        download: { fileName: 'test-installer.exe' },
+      });
+
+      const ticketResponse = await fetch(`http://127.0.0.1:${port}/api/downloads/guest/${token}/ticket`, { method: 'POST' });
+      expect(ticketResponse.status).toBe(200);
+      const ticket = await ticketResponse.json() as { url: string };
+      expect(ticket.url).toMatch(/^\/api\/downloads\/t\/[\w-]{32}$/);
+      const ticketDownload = await fetch(`http://127.0.0.1:${port}${ticket.url}`);
+      expect(ticketDownload.status).toBe(200);
+      expect(await ticketDownload.text()).toBe('test installer file');
+
+      const legacyLink = await fetch(guestUrl, { redirect: 'manual' });
+      expect(legacyLink.status).toBe(302);
+      expect(legacyLink.headers.get('location')).toBe(`/productkey/${token}`);
     } finally {
       global.fetch = originalFetch;
     }
@@ -170,7 +186,9 @@ describe('organization access and guest download links', () => {
     });
     expect(managerLinkResponse.status).toBe(201);
     const managerLink = await managerLinkResponse.json() as { url: string };
-    const managerGuestUrl = `http://127.0.0.1:${port}${new URL(managerLink.url).pathname}`;
+    expect(new URL(managerLink.url).pathname).toMatch(/^\/productkey\/[A-Za-z0-9_-]{43}$/);
+    const managerGuestToken = new URL(managerLink.url).pathname.split('/').pop()!;
+    const managerGuestUrl = `http://127.0.0.1:${port}/api/downloads/guest/${managerGuestToken}`;
     const managerLinksResponse = await call(`/api/organizations/${organizationId}`, managerToken);
     const managerDetails = await managerLinksResponse.json() as { links: { id: string; revokedAt: string | null }[] };
     const activeManagerLink = managerDetails.links.find((item) => !item.revokedAt)!;

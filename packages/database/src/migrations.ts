@@ -794,6 +794,13 @@ const MIGRATIONS: Migration[] = [
       ]) await db.exec(ddl(db, sql));
     },
   },
+  {
+    id: 10,
+    name: 'product-store-visibility',
+    async up(db) {
+      await addColumnIfMissing(db, 'products', 'storeVisible', 'INTEGER NOT NULL DEFAULT 1');
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

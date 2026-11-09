@@ -138,7 +138,7 @@ async function createGopayPayment(db: Db, order: any) {
 
 export const orderService = {
   async getProductBySlug(slug: string) {
-    return getDb().get("SELECT * FROM products WHERE slug = ? AND status = 'published'", [slug]);
+    return getDb().get("SELECT * FROM products WHERE slug = ? AND status = 'published' AND storeVisible = 1", [slug]);
   },
 
   async checkout(input: { productSlug: string; plan: PlanId; title: string; organizer: string; waNumber: string; customerName?: string; renewRef?: string }) {

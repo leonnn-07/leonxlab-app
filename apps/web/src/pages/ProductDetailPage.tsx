@@ -168,8 +168,8 @@ function Lightbox({ shots, index, onClose, onMove }: { shots: string[]; index: n
   );
 }
 
-export function ProductDetailPage() {
-  const { slug = 'donasix3' } = useParams();
+export function ProductDetailPage({ guestMode = false }: { guestMode?: boolean }) {
+  const { slug = 'donasix3', token } = useParams();
   const { csWhatsapp } = useSiteConfig();
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
@@ -178,19 +178,20 @@ export function ProductDetailPage() {
   const [viewer, setViewer] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch(`/api/products/${slug}`)
+    fetch(guestMode ? `/api/downloads/guest/${token}/info` : `/api/products/${slug}`, { referrerPolicy: 'no-referrer' })
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => setProduct(json && json.status !== 'archived' ? normalizeProduct(json) : null))
       .catch(() => setProduct(null))
       .finally(() => setLoading(false));
-  }, [slug]);
+  }, [guestMode, slug, token]);
 
   if (loading) return <SiteLayout><div className="container-page py-8"><div className="h-80 animate-pulse rounded-lg bg-[#e6e6e6]" /></div></SiteLayout>;
   if (!product) {
     return (
       <SiteLayout>
         <div className="container-page py-20 text-center">
-          <h1 className="text-2xl font-semibold">Aplikasi tidak ditemukan</h1>
+          <h1 className="text-2xl font-semibold">{guestMode ? 'Tautan tamu tidak berlaku' : 'Aplikasi tidak ditemukan'}</h1>
+          {guestMode && <p className="mt-2 text-sm text-[color:var(--ink-2)]">Tautan sudah kedaluwarsa, dicabut, atau akses organisasinya berubah.</p>}
           <a href="/store" className="btn-primary mt-6">Kembali ke katalog</a>
         </div>
       </SiteLayout>
@@ -223,7 +224,14 @@ export function ProductDetailPage() {
               <h1 className="mt-5 text-[28px] font-semibold leading-tight">{product.name}</h1>
               <div className="mt-1 text-sm"><span className="link">{product.publisher}</span></div>
               <p className="mt-3 text-[13px] text-[color:var(--ink-2)]">{product.tagline}</p>
-              {free ? (
+              {guestMode ? (
+                <>
+                  <div className="mt-5 text-sm font-semibold">Akses unduhan tamu</div>
+                  <button type="button" onClick={() => setDownloading(true)} disabled={!product.download} className="btn-primary btn-lg mt-2 w-full">
+                    {product.download ? 'Unduh' : 'File tidak tersedia'}
+                  </button>
+                </>
+              ) : free ? (
                 <>
                   <div className="mt-5 text-sm font-semibold">Available</div>
                   <button type="button" onClick={() => setDownloading(true)} disabled={!product.download} className="btn-primary btn-lg mt-2 w-full">
@@ -240,7 +248,9 @@ export function ProductDetailPage() {
               )}
               {copy.docs && !free && <a href={copy.docs} className="btn-outline mt-2 w-full">Dokumentasi API</a>}
               <p className="mt-4 text-xs text-[color:var(--ink-2)]">
-                {free
+                {guestMode
+                  ? 'Anda membuka tautan akses tamu dari organisasi. Tidak perlu masuk untuk mengunduh.'
+                  : free
                   ? `Unduh setelah masuk ke leonxlab.app${product.download?.requiresPassword ? ' dengan password instalasi' : ''}.`
                   : subscription ? 'Langganan 30 hari, diperpanjang dengan pembelian berikutnya.' : 'Pilih paket bulanan atau tahunan saat membeli.'}
               </p>
@@ -275,7 +285,7 @@ export function ProductDetailPage() {
               </section>
             )}
 
-            {!free && (
+            {!free && !guestMode && (
               <section className="card p-5">
                 <h2 className="text-base font-semibold">Yang Anda terima</h2>
                 <ul className="mt-2 list-disc space-y-1.5 pl-5">
@@ -303,7 +313,7 @@ export function ProductDetailPage() {
         </div>
       </div>
       {buying && <CheckoutDialog product={product} plans={plans} onClose={() => setBuying(false)} />}
-      {downloading && product.download && <DownloadDialog app={{ ...product, download: product.download }} onClose={() => setDownloading(false)} />}
+      {downloading && product.download && <DownloadDialog app={{ ...product, download: product.download }} guestToken={guestMode ? token : undefined} onClose={() => setDownloading(false)} />}
       {viewer !== null && <Lightbox shots={product.screenshots} index={viewer} onClose={() => setViewer(null)} onMove={setViewer} />}
     </SiteLayout>
   );

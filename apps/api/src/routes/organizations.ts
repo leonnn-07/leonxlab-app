@@ -248,7 +248,7 @@ organizationRoutes.post('/:organizationId/guest-links', asyncRoute(async (req, r
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [randomUUID(), String(req.params.organizationId), product.id, createHash('sha256').update(token).digest('hex'), user.id, now.toISOString(), expiresAt],
   );
-  const url = new URL(`/api/downloads/guest/${token}`, config.appUrl).toString();
+  const url = new URL(`/productkey/${token}`, config.appUrl).toString();
   return res.status(201).json({ ok: true, url, expiresAt });
 }));
 
