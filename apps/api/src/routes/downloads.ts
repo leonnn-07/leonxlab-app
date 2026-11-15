@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { getDb } from '@database/connection';
 import { asyncRoute, isAdminSession, readSession } from '../middleware/auth.js';
 import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
+import { clientIp } from '../utils/clientIp.js';
 
 export const downloadRoutes = Router();
 
@@ -47,7 +48,7 @@ downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req: 
       userId: session.sub,
       phone: String(session.phone || '').replace(/\D/g, ''),
       isAdmin: isAdminSession(session),
-      ip: req.ip || '',
+      ip: clientIp(req),
     }, typeof req.body?.password === 'string' ? req.body.password : undefined);
     return res.json({ ok: true, ...ticket });
   } catch (error) {
@@ -57,7 +58,7 @@ downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req: 
 
 downloadRoutes.get('/t/:token', asyncRoute(async (req, res) => {
   try {
-    const file = await appDownloadService.openTicket(String(req.params.token), req.ip || '');
+    const file = await appDownloadService.openTicket(String(req.params.token), clientIp(req));
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/"/g, '')}"`);
     res.setHeader('Cache-Control', 'no-store');
@@ -103,7 +104,7 @@ downloadRoutes.post('/guest/:token/ticket', ticketLimiter, asyncRoute(async (req
     return res.status(410).json({ ok: false, error: 'guest_link_invalid', message: 'Link unduhan sudah kedaluwarsa atau dicabut.' });
   }
   try {
-    const ticket = await appDownloadService.issueGuestTicket(token, req.ip || '');
+    const ticket = await appDownloadService.issueGuestTicket(token, clientIp(req));
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     return res.json({ ok: true, ...ticket });

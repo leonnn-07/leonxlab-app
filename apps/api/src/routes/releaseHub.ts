@@ -5,6 +5,7 @@ import { asyncRoute } from '../middleware/auth.js';
 import { getDb } from '@database/connection';
 import { appDownloadService, DownloadError } from '../services/appDownloadService.js';
 import { MAX_DIRECT_UPLOAD_BYTES, RhError, SEMVER, isPublicHttpsUrl, rhService } from '../services/rhService.js';
+import { clientIp } from '../utils/clientIp.js';
 
 /** Public ReleaseHub API v1 — documented at /docs/releasehub. */
 export const releaseHubRoutes = Router();
@@ -77,7 +78,7 @@ releaseHubRoutes.get('/v1/projects/:projectId/versions/:version/download', relea
       orderId: project.lastOrderId,
       userId: user?.id || null,
       phone: project.waNumber || '',
-      ip: req.ip || '',
+      ip: clientIp(req),
       objectKey: version.filePath,
       fileName: version.fileName,
     });
