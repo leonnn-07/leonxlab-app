@@ -29,8 +29,9 @@ beforeAll(async () => {
     if (url.includes('127.0.0.1:4002')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
     // GitHub: public repo "acme/kasir" has release v1.3.0; anything else looks private / missing.
     if (url === 'https://api.github.com/repos/acme/kasir/releases/tags/v1.3.0') {
-      return new Response(JSON.stringify({ draft: false, assets: [{ name: 'KasirPro-Setup-1.3.0.exe', size: 73400320, digest: `sha256:${'ab'.repeat(32)}` }] }), { status: 200 });
+      return new Response(JSON.stringify({ draft: false, assets: [{ id: 42, name: 'KasirPro-Setup-1.3.0.exe', size: 73400320, digest: `sha256:${'ab'.repeat(32)}` }] }), { status: 200 });
     }
+    if (url === 'https://api.github.com/repos/acme/kasir/releases/assets/42') return new Response(Buffer.from('MZ imported from GitHub'), { status: 200 });
     if (url.startsWith('https://api.github.com/')) return new Response('{"message":"Not Found"}', { status: 404 });
     if (url === 'https://cdn.example.com/kasir-1.4.0.msi') return new Response(null, { status: 302, headers: { location: 'https://files.example.com/kasir-1.4.0.msi' } });
     if (url === 'https://files.example.com/kasir-1.4.0.msi') return new Response(null, { status: 200, headers: { 'content-length': '1048576' } });
@@ -120,7 +121,7 @@ describe('ReleaseHub', () => {
     expect(check.body.changes[0].notes).toEqual([{ type: 'added', text: 'Ekspor PDF' }, { type: 'fixed', text: 'Crash saat cetak' }]);
     expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.1.0`)).body.updateAvailable).toBe(false);
 
-    const download = await realFetch(`${base}${check.body.latest.file.url}`);
+    const download = await realFetch(`${base}${new URL(check.body.latest.file.url).pathname}`);
     expect(Buffer.from(await download.arrayBuffer()).equals(installer)).toBe(true);
 
     // A signed webhook went out on publish.
@@ -134,7 +135,7 @@ describe('ReleaseHub', () => {
     expect((await api('/api/rh/v1/project/versions/1.1.0/upload-url', { method: 'POST', headers: auth, json: { fileName: 'other.exe' } })).status).toBe(409);
   });
 
-  it('links installers hosted on GitHub Releases or another public URL', async () => {
+  it('copies GitHub Release installers into private storage and returns a protected updater URL', async () => {
     const rh = await buyProject('081266660000');
     const auth = { Authorization: `Bearer ${rh.apiKey}` };
     await api('/api/rh/v1/project/versions', { method: 'POST', headers: auth, json: { version: '1.3.0', silentArgs: '/S' } });
@@ -147,16 +148,16 @@ describe('ReleaseHub', () => {
     expect((await link('1.3.0', { url: 'https://github.com/acme/kasir/releases/download/v1.3.0/KasirPro-Setup-1.3.0.exe', sha256: 'cd'.repeat(32) })).body.error).toBe('checksum_mismatch');
 
     const linked = await link('1.3.0', { url: 'https://github.com/acme/kasir/releases/download/v1.3.0/KasirPro-Setup-1.3.0.exe' });
-    expect(linked.body.version.file).toMatchObject({ source: 'github', size: 73400320, sha256: 'ab'.repeat(32), name: 'KasirPro-Setup-1.3.0.exe' });
+    expect(linked.body.version.file).toMatchObject({ source: 'r2', size: 73400320, sha256: 'ab'.repeat(32), name: 'KasirPro-Setup-1.3.0.exe' });
     await api('/api/rh/v1/project/versions/1.3.0/publish', { method: 'POST', headers: auth });
     const check = await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.2.0`);
-    expect(check.body.latest.file.url).toBe('https://github.com/acme/kasir/releases/download/v1.3.0/KasirPro-Setup-1.3.0.exe');
+    expect(check.body.latest.file.url).toBe(`${config.appUrl}/api/rh/v1/projects/${rh.projectId}/versions/1.3.0/download`);
+    const releaseDownload = await realFetch(`${base}${new URL(check.body.latest.file.url).pathname}`);
+    expect(Buffer.from(await releaseDownload.arrayBuffer()).equals(Buffer.from('MZ imported from GitHub'))).toBe(true);
 
-    // Any other public https host works too (redirects are followed but must stay public).
+    // Arbitrary external URLs are no longer used as public download origins.
     await api('/api/rh/v1/project/versions', { method: 'POST', headers: auth, json: { version: '1.4.0' } });
-    expect((await link('1.4.0', { url: 'https://cdn.example.com/evil.exe' })).status).toBe(400);
-    const other = await link('1.4.0', { url: 'https://cdn.example.com/kasir-1.4.0.msi', sha256: 'ef'.repeat(32) });
-    expect(other.body.version.file).toMatchObject({ source: 'url', size: 1048576, sha256: 'ef'.repeat(32) });
+    expect((await link('1.4.0', { url: 'https://cdn.example.com/kasir-1.4.0.msi', sha256: 'ef'.repeat(32) })).body.error).toBe('github_asset_required');
   });
 
   it('answers unknown API routes with JSON and lists endpoints', async () => {

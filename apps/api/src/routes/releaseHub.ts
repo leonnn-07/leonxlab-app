@@ -2,12 +2,15 @@ import express, { Router, type Response } from 'express';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
 import { asyncRoute } from '../middleware/auth.js';
+import { getDb } from '@database/connection';
+import { appDownloadService, DownloadError } from '../services/appDownloadService.js';
 import { MAX_DIRECT_UPLOAD_BYTES, RhError, SEMVER, isPublicHttpsUrl, rhService } from '../services/rhService.js';
 
 /** Public ReleaseHub API v1 — documented at /docs/releasehub. */
 export const releaseHubRoutes = Router();
 
 const publicLimiter = rateLimit({ windowMs: 60 * 1000, max: 240, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited' } });
+const releaseDownloadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited' } });
 const managementLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited' } });
 
 function fail(res: Response, error: unknown) {
@@ -53,6 +56,38 @@ releaseHubRoutes.get('/v1/projects/:projectId/versions/:version', publicLimiter,
   if (!row || row.status !== 'published') return res.status(404).json({ ok: false, error: 'version_not_found' });
   const [version] = (await rhService.listVersions(projectId.data, { limit: 100 })).filter((v) => v.version === row.version);
   return res.json({ ok: true, version });
+}));
+
+releaseHubRoutes.get('/v1/projects/:projectId/versions/:version/download', releaseDownloadLimiter, asyncRoute(async (req, res) => {
+  const projectId = ProjectId.safeParse(req.params.projectId);
+  if (!projectId.success) return res.status(400).json({ ok: false, error: 'invalid_request' });
+  try {
+    const project = await rhService.requireActiveProject(projectId.data);
+    const version = await rhService.getVersion(project.projectId, String(req.params.version));
+    if (!version || version.status !== 'published') return res.status(404).json({ ok: false, error: 'version_not_found' });
+    if (!version.filePath || !version.fileName) return res.status(409).json({ ok: false, error: 'migration_required', message: 'File versi ini belum dipindahkan ke R2.' });
+    const product = await getDb().get<{ id: string }>("SELECT id FROM products WHERE slug = 'releasehub'");
+    if (!product) throw new RhError('Produk ReleaseHub tidak tersedia', 503, 'product_unavailable');
+    const user = project.waNumber
+      ? await getDb().get<{ id: string }>('SELECT id FROM users WHERE phone = ?', [project.waNumber])
+      : null;
+    const ticket = await appDownloadService.issueReleaseHubTicket({
+      productId: product.id,
+      projectId: project.projectId,
+      orderId: project.lastOrderId,
+      userId: user?.id || null,
+      phone: project.waNumber || '',
+      ip: req.ip || '',
+      objectKey: version.filePath,
+      fileName: version.fileName,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return res.redirect(302, ticket.url);
+  } catch (error) {
+    if (error instanceof DownloadError) return res.status(error.status).json({ ok: false, error: error.code, message: error.message });
+    return fail(res, error);
+  }
 }));
 
 // ── management (server-side / console, Authorization: Bearer rhk_live_...) ──
@@ -136,7 +171,7 @@ releaseHubRoutes.post('/v1/project/versions/:version/upload-url', asyncRoute(asy
       ok: true,
       fileName: prepared.fileName,
       maxBytes: prepared.maxBytes,
-      // Supabase signed upload: PUT the raw bytes to uploadUrl, then call /complete.
+      // Private-storage signed upload: PUT the raw bytes to uploadUrl, then call /complete.
       upload: prepared.uploadUrl
         ? { method: 'PUT', url: prepared.uploadUrl, headers: { 'Content-Type': 'application/octet-stream' } }
         : { method: 'PUT', url: `/api/rh/v1/project/versions/${encodeURIComponent(String(req.params.version))}/file?fileName=${encodeURIComponent(prepared.fileName)}`, headers: { Authorization: 'Bearer <api key>' } },
@@ -158,7 +193,7 @@ releaseHubRoutes.put('/v1/project/versions/:version/file', express.raw({ type: (
   }
 }));
 
-// Link an installer hosted elsewhere (GitHub Release asset or any public https URL) instead of uploading.
+// Import a GitHub Release asset into private storage; public external URLs are not accepted.
 releaseHubRoutes.post('/v1/project/versions/:version/file-url', asyncRoute(async (req, res) => {
   const parsed = z.object({
     url: z.string().url().max(800),

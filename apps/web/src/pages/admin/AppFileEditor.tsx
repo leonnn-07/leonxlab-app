@@ -24,7 +24,6 @@ function putWithProgress(url: string, file: File, headers: Record<string, string
 export function AppFileEditor({ productId }: { productId: string }) {
   const [download, setDownload] = useState<Download | null>(null);
   const [version, setVersion] = useState('');
-  const [url, setUrl] = useState('');
   const [password, setPassword] = useState('');
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState({ text: '', tone: 'info' as 'info' | 'error' | 'success' });
@@ -44,7 +43,7 @@ export function AppFileEditor({ productId }: { productId: string }) {
     setMessage({ text: '', tone: 'info' });
     try {
       setProgress(0);
-      const prepared = await adminFetch<{ fileName: string; objectPath: string; uploadUrl: string | null }>(`/api/admin/apps/${productId}/upload-url`, { method: 'POST', json: { fileName: file.name } });
+      const prepared = await adminFetch<{ fileName: string; objectPath: string; uploadUrl: string | null }>(`/api/admin/apps/${productId}/upload-url`, { method: 'POST', json: { fileName: file.name, version } });
       if (prepared.uploadUrl) {
         await putWithProgress(prepared.uploadUrl, file, { 'Content-Type': 'application/octet-stream' }, setProgress);
         await adminFetch(`/api/admin/apps/${productId}/complete`, { method: 'POST', json: { objectPath: prepared.objectPath, fileName: prepared.fileName, version } });
@@ -56,16 +55,6 @@ export function AppFileEditor({ productId }: { productId: string }) {
       fail(error);
     } finally {
       setProgress(null);
-    }
-  }
-
-  async function setSource() {
-    try {
-      await adminFetch(`/api/admin/apps/${productId}/source-url`, { method: 'POST', json: { url: url.trim(), version } });
-      setUrl('');
-      done('Sumber file disimpan.');
-    } catch (error) {
-      fail(error);
     }
   }
 
@@ -98,7 +87,7 @@ export function AppFileEditor({ productId }: { productId: string }) {
             <div>
               <div className="font-semibold">{download!.fileName}</div>
               <div className="text-[color:var(--ink-2)]">
-                {[download!.version && `Versi ${download!.version}`, fileSizeLabel(download!.fileSize), download!.sourceType === 'url' ? 'dari URL (disembunyikan dari pengguna)' : 'storage privat', `${download!.downloads}× diunduh`, `diubah ${dateTime(download!.updatedAt)}`].filter(Boolean).join(' · ')}
+                {[download!.version && `Versi ${download!.version}`, fileSizeLabel(download!.fileSize), download!.sourceType === 'url' ? 'perlu migrasi ke R2' : 'R2 privat', `${download!.downloads}× diunduh`, `diubah ${dateTime(download!.updatedAt)}`].filter(Boolean).join(' · ')}
               </div>
             </div>
             <button type="button" className="btn-ghost text-[#a4262c]" onClick={() => void remove()}>Hapus file</button>
@@ -123,16 +112,9 @@ export function AppFileEditor({ productId }: { productId: string }) {
               <div className="mt-1 text-xs text-[color:var(--ink-2)]">Mengunggah {Math.round(progress * 100)}%</div>
             </div>
           )}
-          <p className="mt-1 text-xs text-[color:var(--ink-2)]">Batas ukuran mengikuti paket Supabase (50 MB di paket gratis). Untuk file lebih besar pakai GitHub Release di bawah.</p>
+          <p className="mt-1 text-xs text-[color:var(--ink-2)]">File disimpan di bucket R2 privat. Untuk file rilis lama, jalankan script migrasi GitHub → R2 di server.</p>
         </div>
       </div>
-
-      <Field label="Atau ambil dari GitHub Release / URL" hint="Contoh https://github.com/akun/repo/releases/download/v2.0.0/Setup.exe. Repo boleh private bila GITHUB_TOKEN terpasang di server. Link ini tidak pernah terlihat oleh pengguna.">
-        <div className="flex gap-2">
-          <input className="input" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/…/releases/download/…" />
-          <button type="button" className="btn-outline shrink-0" disabled={!url.trim().startsWith('https://')} onClick={() => void setSource()}>Simpan</button>
-        </div>
-      </Field>
 
       <div className="grid gap-4 border-t border-[color:var(--line)] pt-5 sm:grid-cols-2">
         <Field label="Siapa yang boleh mengunduh">

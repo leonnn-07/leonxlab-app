@@ -56,6 +56,7 @@ const API_INDEX = {
         'GET  /api/rh/v1/projects/:projectId/latest?channel=stable&current=1.0.0',
         'GET  /api/rh/v1/projects/:projectId/versions',
         'GET  /api/rh/v1/projects/:projectId/versions/:version',
+        'GET  /api/rh/v1/projects/:projectId/versions/:version/download',
         'GET  /api/rh/v1/project                                  (Bearer rhk_live_…)',
         'PATCH /api/rh/v1/project                                 (Bearer rhk_live_…)',
         'POST /api/rh/v1/project/versions                         (Bearer rhk_live_…)',

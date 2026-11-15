@@ -283,7 +283,8 @@ adminRoutes.patch('/apps/:productId', asyncRoute(async (req, res) => {
 adminRoutes.post('/apps/:productId/upload-url', asyncRoute(async (req, res) => {
   const fileName = typeof req.body?.fileName === 'string' ? req.body.fileName : '';
   try {
-    const prepared = await appDownloadService.prepareUpload(String(req.params.productId), fileName);
+    const version = typeof req.body?.version === 'string' ? req.body.version : undefined;
+    const prepared = await appDownloadService.prepareUpload(String(req.params.productId), fileName, version);
     return res.json({ ok: true, ...prepared });
   } catch (error) {
     return downloadFail(res, error);
@@ -306,16 +307,6 @@ adminRoutes.put('/apps/:productId/file', express.raw({ type: () => true, limit: 
   try {
     const version = typeof req.query.version === 'string' ? req.query.version : undefined;
     return res.json({ ok: true, download: await appDownloadService.uploadDirect(String(req.params.productId), String(req.query.fileName || ''), req.body, version) });
-  } catch (error) {
-    return downloadFail(res, error);
-  }
-}));
-
-adminRoutes.post('/apps/:productId/source-url', asyncRoute(async (req, res) => {
-  const parsed = z.object({ url: z.string().url().max(800), fileName: z.string().max(160).optional(), version: z.string().max(40).optional() }).safeParse(req.body ?? {});
-  if (!parsed.success) return res.status(400).json({ ok: false, error: 'URL tidak valid' });
-  try {
-    return res.json({ ok: true, download: await appDownloadService.setSourceUrl(String(req.params.productId), parsed.data) });
   } catch (error) {
     return downloadFail(res, error);
   }

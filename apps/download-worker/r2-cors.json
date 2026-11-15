@@ -1,0 +1,13 @@
+[
+  {
+    "AllowedOrigins": [
+      "https://leonxlab.app",
+      "https://www.leonxlab.app",
+      "http://localhost:5175"
+    ],
+    "AllowedMethods": ["PUT", "HEAD"],
+    "AllowedHeaders": ["*"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]

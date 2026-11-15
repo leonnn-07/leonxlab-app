@@ -97,22 +97,29 @@ describe('admin assignment, user licenses and protected app downloads', () => {
     const installer = Buffer.from('MZ fake agitator installer');
     const uploaded = await realFetch(`${base}/api/admin/apps/${productId}/file?fileName=${encodeURIComponent('DSTC Agitator Setup.exe')}&version=2.0.0`, { method: 'PUT', headers: { ...admin, 'Content-Type': 'application/octet-stream' }, body: installer });
     expect(uploaded.status).toBe(200);
+    const ticket = (password?: string) => api(`/api/downloads/apps/${product.slug}/ticket`, { method: 'POST', headers: user, json: password ? { password } : {} });
+    expect((await ticket()).body.error).toBe('license_required');
     expect((await api(`/api/admin/apps/${productId}`, { method: 'PATCH', headers: admin, json: { password: 'rahasia', access: 'granted' } })).body.download).toMatchObject({ hasPassword: true, access: 'granted' });
     expect((await api(`/api/products/${product.slug}`)).body.download).toMatchObject({ requiresPassword: true, fileName: 'DSTC_Agitator_Setup.exe', fileSize: installer.length });
 
-    const ticket = (password?: string) => api(`/api/downloads/apps/${product.slug}/ticket`, { method: 'POST', headers: user, json: password ? { password } : {} });
     expect((await api(`/api/downloads/apps/${product.slug}/ticket`, { method: 'POST', json: {} })).status).toBe(401);
     expect((await ticket('rahasia')).body.error).toBe('not_granted');
 
     await api('/api/admin/grants', { method: 'POST', headers: admin, json: { phone: '081211112222', productId } });
     expect((await ticket()).body.error).toBe('password_required');
     expect((await ticket('salah')).body.error).toBe('password_invalid');
+    const previousLimit = process.env.MAX_DOWNLOADS_PER_PURCHASE;
+    process.env.MAX_DOWNLOADS_PER_PURCHASE = '1';
     const ok = await ticket('rahasia');
     expect(ok.body.url).toMatch(/^\/api\/downloads\/t\/[\w-]{32}$/);
 
     const download = await realFetch(`${base}${ok.body.url}`);
     expect(download.headers.get('content-disposition')).toContain('DSTC_Agitator_Setup.exe');
     expect(Buffer.from(await download.arrayBuffer()).equals(installer)).toBe(true);
+    expect((await realFetch(`${base}${ok.body.url}`)).status).toBe(410);
+    expect((await ticket('rahasia')).body.error).toBe('download_limit_reached');
+    if (previousLimit === undefined) delete process.env.MAX_DOWNLOADS_PER_PURCHASE;
+    else process.env.MAX_DOWNLOADS_PER_PURCHASE = previousLimit;
     // The same link opened from another device (different IP) is refused.
     const copied = await realFetch(`${base}${ok.body.url}`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
     expect(copied.status).toBe(410);

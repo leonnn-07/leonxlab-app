@@ -4,7 +4,7 @@ import { CopyButton, SiteLayout } from '../components/site';
 type Note = { type: 'added' | 'changed' | 'fixed' | 'removed' | 'security'; text: string };
 type Version = {
   version: string; channel: string; status: 'draft' | 'published'; mandatory: boolean; notes: Note[]; publishedAt: string | null; createdAt: string;
-  file: { name: string; url: string; size: number; sha256: string | null; silentArgs: string; source: 'upload' | 'github' | 'url' } | null;
+  file: { name: string; url: string; size: number; sha256: string | null; silentArgs: string; source: 'r2' | 'migration_required' } | null;
 };
 type Project = { projectId: string; name: string; webhookUrl: string | null; status: string; expiresAt: string };
 type Delivery = { version: string; url: string; status: number | null; error: string | null; createdAt: string };
@@ -141,7 +141,7 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
             <div className="label">Installer</div>
             {v.file && (
               <div className="mb-2 space-y-1 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2"><a href={v.file.url} className="link break-all">{v.file.name}</a><span className="text-[color:var(--ink-2)]">{v.file.size ? size(v.file.size) : 'ukuran tidak diketahui'} · {v.file.source === 'github' ? 'GitHub Release' : v.file.source === 'url' ? 'URL eksternal' : 'diunggah'}</span></div>
+                <div className="flex flex-wrap items-center gap-2"><a href={v.file.url} className="link break-all">{v.file.name}</a><span className="text-[color:var(--ink-2)]">{v.file.size ? size(v.file.size) : 'ukuran tidak diketahui'} · {v.file.source === 'r2' ? 'R2 privat' : 'perlu migrasi'}</span></div>
                 {v.file.sha256 && <div className="break-all font-mono text-xs text-[color:var(--ink-2)]">SHA-256 {v.file.sha256}</div>}
               </div>
             )}
@@ -154,7 +154,7 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
             {v.status === 'draft' && (
               <div className="mt-3 rounded border border-[color:var(--line)] bg-white p-3">
                 <div className="text-[13px] font-semibold">Atau tautkan dari GitHub Release</div>
-                <p className="text-xs text-[color:var(--ink-2)]">Salin link aset release, contoh https://github.com/akun/repo/releases/download/v1.2.0/Setup.exe. Repo harus publik. Ukuran dan SHA-256 diambil otomatis dari GitHub.</p>
+                <p className="text-xs text-[color:var(--ink-2)]">Aset GitHub Release akan disalin ke bucket R2 privat. Link updater hanya dibuat saat diminta dan tidak membagikan URL GitHub.</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://github.com/…/releases/download/…" className="input min-w-0 flex-1" />
                   <input value={linkSha} onChange={(e) => setLinkSha(e.target.value)} placeholder="SHA-256 (opsional)" className="input w-48 font-mono" />

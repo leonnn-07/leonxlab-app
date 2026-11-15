@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from '../config.js';
+import { isR2Configured, r2Delete, r2Get, r2Head, r2Put, r2UploadUrl } from './r2Service.js';
 
 /**
  * Payment-proof storage. Uses a private Supabase Storage bucket when configured (Heroku's disk is
@@ -187,6 +188,7 @@ function privateLocalPath(objectPath: string) {
 
 /** One-time signed upload URL into the private bucket (null when Supabase is not configured). */
 export async function privateUploadUrl(objectPath: string) {
+  if (isR2Configured()) return r2UploadUrl(objectPath);
   if (!isSupabaseStorageConfigured()) return null;
   await ensurePublicBucket(PRIVATE_BUCKET, false);
   const response = await fetch(`${config.supabaseUrl}/storage/v1/object/upload/sign/${PRIVATE_BUCKET}/${objectPath}`, {
@@ -201,6 +203,10 @@ export async function privateUploadUrl(objectPath: string) {
 }
 
 export async function savePrivateFile(objectPath: string, data: Buffer) {
+  if (isR2Configured()) {
+    await r2Put(objectPath, data, data.length);
+    return;
+  }
   if (isSupabaseStorageConfigured()) {
     await ensurePublicBucket(PRIVATE_BUCKET, false);
     const response = await fetch(`${config.supabaseUrl}/storage/v1/object/${PRIVATE_BUCKET}/${objectPath}`, {
@@ -217,6 +223,7 @@ export async function savePrivateFile(objectPath: string, data: Buffer) {
 }
 
 export async function privateObjectSize(objectPath: string) {
+  if (isR2Configured()) return r2Head(objectPath);
   if (isSupabaseStorageConfigured()) {
     const response = await fetch(`${config.supabaseUrl}/storage/v1/object/authenticated/${PRIVATE_BUCKET}/${objectPath}`, { method: 'HEAD', headers: supabaseHeaders() });
     if (!response.ok) return null;
@@ -231,6 +238,7 @@ export async function privateObjectSize(objectPath: string) {
 
 /** Opens a private object for streaming to an authorised user. */
 export async function openPrivateObject(objectPath: string): Promise<{ body: NodeJS.ReadableStream; size: number | null } | null> {
+  if (isR2Configured()) return r2Get(objectPath);
   if (isSupabaseStorageConfigured()) {
     const response = await fetch(`${config.supabaseUrl}/storage/v1/object/authenticated/${PRIVATE_BUCKET}/${objectPath}`, { headers: supabaseHeaders() });
     if (!response.ok || !response.body) return null;
@@ -247,6 +255,10 @@ export async function openPrivateObject(objectPath: string): Promise<{ body: Nod
 
 export async function deletePrivateFile(objectPath: string) {
   if (!objectPath || objectPath.endsWith('/')) return;
+  if (isR2Configured()) {
+    await r2Delete(objectPath);
+    return;
+  }
   if (isSupabaseStorageConfigured()) {
     await fetch(`${config.supabaseUrl}/storage/v1/object/${PRIVATE_BUCKET}`, {
       method: 'DELETE',

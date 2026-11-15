@@ -1,0 +1,10 @@
+name = "leonxlab-download-worker"
+main = "src/index.ts"
+compatibility_date = "2026-11-15"
+
+[vars]
+API_BASE_URL = "https://leonxlab.app"
+
+[[r2_buckets]]
+binding = "PRIVATE_RELEASES"
+bucket_name = "REPLACE_WITH_R2_BUCKET"

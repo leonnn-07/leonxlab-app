@@ -801,6 +801,40 @@ const MIGRATIONS: Migration[] = [
       await addColumnIfMissing(db, 'products', 'storeVisible', 'INTEGER NOT NULL DEFAULT 1');
     },
   },
+  {
+    id: 11,
+    name: 'private-r2-download-tickets',
+    async up(db) {
+      await addColumnIfMissing(db, 'download_logs', 'orderId', 'TEXT');
+      await addColumnIfMissing(db, 'download_logs', 'entitlementId', 'TEXT');
+      await addColumnIfMissing(db, 'download_logs', 'fileName', 'TEXT');
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS download_tickets (
+          id TEXT PRIMARY KEY,
+          productId TEXT NOT NULL,
+          entitlementId TEXT NOT NULL,
+          orderId TEXT,
+          userId TEXT,
+          phone TEXT,
+          ip TEXT NOT NULL,
+          fileName TEXT NOT NULL,
+          objectKey TEXT NOT NULL,
+          expiresAt TEXT NOT NULL,
+          createdAt TEXT NOT NULL,
+          usedAt TEXT
+        );
+        CREATE TABLE IF NOT EXISTS download_usage (
+          entitlementId TEXT PRIMARY KEY,
+          downloads INTEGER NOT NULL DEFAULT 0
+        );
+      `));
+      for (const sql of [
+        'CREATE INDEX IF NOT EXISTS idx_download_tickets_expiry ON download_tickets(expiresAt)',
+        'CREATE INDEX IF NOT EXISTS idx_download_logs_entitlement ON download_logs(entitlementId, createdAt)',
+        'CREATE INDEX IF NOT EXISTS idx_download_usage_entitlement ON download_usage(entitlementId)',
+      ]) await db.exec(ddl(db, sql));
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

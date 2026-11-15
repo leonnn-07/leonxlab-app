@@ -23,7 +23,7 @@ export function ReleaseHubDocsPage() {
     <DocsShell
       current="/docs/releasehub"
       title="ReleaseHub"
-      intro="Update otomatis untuk aplikasi desktop Anda. Unggah satu silent installer per versi beserta catatan perubahan dalam JSON; aplikasi Anda memanggil satu endpoint publik untuk mengetahui apakah ada versi baru, apa saja yang berubah, dan dari mana installernya diunduh."
+      intro="Update otomatis untuk aplikasi desktop Anda. Unggah satu silent installer per versi beserta catatan perubahan dalam JSON; aplikasi Anda memanggil endpoint publik untuk mengetahui apakah ada versi baru dan apa saja yang berubah. Unduhan dilayani oleh endpoint berlisensi dengan tiket singkat."
       actions={<><a href="/products/releasehub" className="btn-primary">Berlangganan</a><a href="/console/releasehub" className="btn-outline">Buka konsol</a></>}
       sections={SECTIONS}
     >
@@ -31,7 +31,7 @@ export function ReleaseHubDocsPage() {
         <ol className="list-decimal space-y-2 pl-5">
           <li>Beli ReleaseHub. Satu pembelian menghasilkan satu <b>project</b> dengan <b>Project ID</b>, <b>API key</b>, dan <b>webhook secret</b> (tampil di halaman pesanan).</li>
           <li>Di <a href="/console/releasehub" className="link">konsol</a> atau lewat API: buat versi, unggah installer, lalu publikasikan.</li>
-          <li>Di aplikasi Anda, panggil <code>GET /projects/&#123;projectId&#125;/latest?current=&lt;versi terpasang&gt;</code> saat aplikasi dibuka. Jika <code>updateAvailable</code> bernilai <code>true</code>, unduh <code>latest.file.url</code>, cocokkan SHA-256, lalu jalankan installer dengan <code>silentArgs</code>.</li>
+          <li>Di aplikasi Anda, panggil <code>GET /projects/&#123;projectId&#125;/latest?current=&lt;versi terpasang&gt;</code> saat aplikasi dibuka. Jika <code>updateAvailable</code> bernilai <code>true</code>, unduh <code>latest.file.url</code> (endpoint pengganti yang memeriksa lisensi aktif dan memberi tiket R2 singkat), cocokkan SHA-256, lalu jalankan installer dengan <code>silentArgs</code>.</li>
         </ol>
         <p>Base URL:</p>
         <Code>{BASE}</Code>
@@ -73,7 +73,7 @@ export function ReleaseHubDocsPage() {
     ],
     "file": {
       "name": "KasirPro_Setup_1.2.0.exe",
-      "url": "https://.../releases/rh_3f9c1a7b2e44/1.2.0/KasirPro_Setup_1.2.0.exe",
+      "url": "https://leonxlab.app/api/rh/v1/projects/rh_3f9c1a7b2e44/versions/1.2.0/download",
       "size": 48213760,
       "sha256": "9f2c…e81a",
       "silentArgs": "/S"
@@ -84,6 +84,7 @@ export function ReleaseHubDocsPage() {
     { "version": "1.1.0", "publishedAt": "…", "notes": [ … ] }
   ]
 }`}</Code>
+        <p><code>file.url</code> adalah endpoint unduhan berlisensi, bukan URL file R2. Panggil saat pengguna memulai unduhan; endpoint memvalidasi langganan aktif dan mengalihkan ke tiket sekali pakai 60 detik. Jangan cache URL redirect tersebut.</p>
         <p><code>changes</code> berisi semua versi yang lebih baru dari <code>current</code>, terbaru lebih dulu, sehingga aplikasi bisa menampilkan gabungan catatan perubahan.</p>
       </Section>
 
@@ -132,7 +133,7 @@ export function ReleaseHubDocsPage() {
   -d '{ "fileName": "KasirPro Setup 1.2.0.exe" }'
 
 # → { "ok": true, "fileName": "KasirPro_Setup_1.2.0.exe",
-#     "upload": { "method": "PUT", "url": "https://…/upload/sign/…?token=…" } }
+#     "upload": { "method": "PUT", "url": "https://…r2.cloudflarestorage.com/…?X-Amz-Signature=…" } }
 
 curl -X PUT "<upload.url>" -H "Content-Type: application/octet-stream" \\
   --data-binary @"dist/KasirPro Setup 1.2.0.exe"
@@ -141,23 +142,23 @@ curl -X POST ${BASE}/project/versions/1.2.0/complete \\
   -H "Authorization: Bearer $RH_API_KEY" -H "Content-Type: application/json" \\
   -d "{ \\"sha256\\": \\"$(sha256sum 'dist/KasirPro Setup 1.2.0.exe' | cut -d' ' -f1)\\" }"`}</Code>
         <p><code>/complete</code> memeriksa bahwa file sudah tersimpan, mencatat ukurannya, dan menyimpan SHA-256 yang Anda kirim. Mengunggah ulang ke versi draft akan mengganti file sebelumnya, karena satu versi hanya memiliki satu installer.</p>
-        <p className="text-[13px] text-[color:var(--ink-2)]">Batas ukuran file mengikuti paket penyimpanan server (saat ini 50 MB per file pada paket dasar). Hubungi CS bila installer Anda lebih besar.</p>
+        <p className="text-[13px] text-[color:var(--ink-2)]">Batas ukuran file ReleaseHub saat ini 4 GB. Upload langsung melalui API dibatasi 95 MB; file lebih besar memakai URL unggah bertanda tangan ke bucket privat.</p>
       </Section>
 
-      <Section id="github" title="Pakai GitHub Releases (tanpa unggah)">
-        <p>Installer bisa tetap disimpan di GitHub Releases; ReleaseHub hanya menyimpan link-nya. Cocok untuk installer besar (GitHub mengizinkan hingga 2 GB per file) dan untuk pipeline CI yang sudah merilis ke GitHub.</p>
+      <Section id="github" title="Impor GitHub Releases ke R2">
+        <p>Gunakan GitHub Release sebagai sumber impor saja. ReleaseHub menyalin asset ke bucket R2 privat saat Anda menyimpan URL; aplikasi pengguna hanya menerima endpoint unduh berlisensi, bukan URL GitHub.</p>
         <Endpoint method="POST" path="/project/versions/{version}/file-url" auth="secret" />
         <Code>{`curl -X POST ${BASE}/project/versions/1.2.0/file-url \\
   -H "Authorization: Bearer $RH_API_KEY" -H "Content-Type: application/json" \\
   -d '{ "url": "https://github.com/akun/kasir-pro/releases/download/v1.2.0/KasirPro-Setup-1.2.0.exe" }'`}</Code>
         <ul className="list-disc space-y-1.5 pl-5">
           <li>Gunakan link aset release (<code>/releases/download/&lt;tag&gt;/&lt;file&gt;</code>), bukan halaman release.</li>
-          <li><b>Repo harus publik.</b> Aplikasi pelanggan mengunduh langsung dari GitHub tanpa login; aset dari repo private akan gagal. Jika kode Anda private, buat repo publik terpisah khusus untuk rilis.</li>
+          <li>Backend membaca metadata dan menyalin asset ke R2 privat. Untuk repo private, set <code>GITHUB_TOKEN</code> read-only di server.</li>
           <li>Ukuran dan SHA-256 diambil dari GitHub API secara otomatis. Jika Anda mengirim <code>sha256</code>, nilainya harus cocok.</li>
           <li>Release tidak boleh berstatus draft, dan jangan hapus atau ganti asetnya setelah versi dipublikasikan, karena checksum akan berbeda.</li>
-          <li>URL https publik lain (CDN, server Anda) juga diterima. Untuk itu kirim <code>sha256</code> sendiri agar aplikasi dapat memverifikasi file.</li>
+          <li>URL eksternal selain aset GitHub tidak diterima pada endpoint impor ini; unggah file langsung ke R2.</li>
         </ul>
-        <p>Di respons cek update, <code>latest.file.source</code> bernilai <code>github</code>, <code>url</code>, atau <code>upload</code>.</p>
+        <p>Di respons cek update, <code>latest.file.url</code> menunjuk endpoint unduh berlisensi; tiap unduhan mendapat tiket Worker 60 detik yang terikat IP dan hanya bisa dipakai sekali.</p>
       </Section>
 
       <Section id="publish" title="Publikasikan">

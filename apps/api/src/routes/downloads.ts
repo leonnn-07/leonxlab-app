@@ -1,4 +1,5 @@
 import { Router, type Request, type Response } from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { getDb } from '@database/connection';
 import { asyncRoute, isAdminSession, readSession } from '../middleware/auth.js';
@@ -9,6 +10,14 @@ export const downloadRoutes = Router();
 // Password guesses are limited per IP.
 const ticketLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited', message: 'Terlalu banyak percobaan. Coba lagi nanti.' } });
 
+function validWorkerSecret(received: string | undefined) {
+  const expected = process.env.DOWNLOAD_SIGNING_SECRET;
+  if (!expected || !received) return false;
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function fail(res: Response, error: unknown) {
   if (error instanceof DownloadError) return res.status(error.status).json({ ok: false, error: error.code, message: error.message });
   throw error;
@@ -16,6 +25,17 @@ function fail(res: Response, error: unknown) {
 
 downloadRoutes.get('/', asyncRoute(async (_req, res) => {
   return res.json(await getDb().all("SELECT id, name, version, platform FROM products WHERE status = 'published' ORDER BY createdAt DESC"));
+}));
+
+downloadRoutes.post('/worker/consume', asyncRoute(async (req, res) => {
+  if (!validWorkerSecret(req.header('x-download-worker-secret'))) return res.status(403).json({ ok: false, error: 'forbidden' });
+  const ticketId = typeof req.body?.ticketId === 'string' ? req.body.ticketId : '';
+  if (!/^[0-9a-f-]{36}$/i.test(ticketId)) return res.status(400).json({ ok: false, error: 'invalid_ticket' });
+  try {
+    return res.json(await appDownloadService.consumeWorkerTicket(ticketId));
+  } catch (error) {
+    return fail(res, error);
+  }
 }));
 
 /** Signed-in user (plus install password when set) → 60-second, IP-bound download link. */
