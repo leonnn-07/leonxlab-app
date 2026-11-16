@@ -12,6 +12,10 @@ import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
 import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
 import { CONNECTION_REPLACED_EXIT_CODE, disconnectAction, reconnectDelay } from './reconnectPolicy.js';
+import pino from 'pino';
+import { createSafeBaileysLogger, installSafeConsoleLogging, jidType } from './safeLogging.js';
+
+installSafeConsoleLogging();
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -64,6 +68,7 @@ let shutdownPromise = null;
 let httpServer;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
+const baileysLogger = createSafeBaileysLogger(pino({ level: 'warn' }));
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
 const uploadIncomingMedia = createIncomingMediaToR2({
   downloadMediaMessage,
@@ -84,14 +89,34 @@ async function sendMessage(jid, content, options) {
   if (!leaseHeld || shuttingDown) {
     throw Object.assign(new Error('WhatsApp session lease is not active.'), { status: 503 });
   }
-  const sent = await sock.sendMessage(jid, content, options);
-  cacheMessage(sent);
   try {
-    await outgoingMessages.save(sent?.key, sent?.message);
-  } catch {
-    // Outbox persistence must not break sending; the merchant can poll status instead.
+    const sent = await sock.sendMessage(jid, content, options);
+    cacheMessage(sent);
+    try {
+      await outgoingMessages.save(sent?.key, sent?.message);
+    } catch (error) {
+      console.warn('[bot] outgoing message persistence failed', {
+        jidType: jidType(jid),
+        messageId: sent?.key?.id || 'unknown',
+        result: 'persist-failed',
+        errorName: error?.name || 'Error',
+      });
+    }
+    console.info('[bot] WhatsApp message send', {
+      jidType: jidType(jid),
+      messageId: sent?.key?.id || 'unknown',
+      result: 'sent',
+    });
+    return sent;
+  } catch (error) {
+    console.warn('[bot] WhatsApp message send', {
+      jidType: jidType(jid),
+      messageId: options?.messageId || 'unknown',
+      result: 'failed',
+      errorName: error?.name || 'Error',
+    });
+    throw error;
   }
-  return sent;
 }
 
 // ── ticket store (forwarded customer media → customer chat) ────────────────
@@ -505,7 +530,11 @@ async function handleMessage(message) {
   if (content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage && Object.keys(content).length === 1) return;
   if (isOwner(message)) return handleOwnerMessage(message, content);
   if (await handleCustomerCommand(message, content)) return;
-  console.log(`[bot] customer message (${Object.keys(content)[0] || 'unknown'}) from ${jid}`);
+  console.info('[bot] inbound customer message', {
+    messageType: Object.keys(content)[0] || 'unknown',
+    jidType: jidType(jid),
+    messageId: message.key?.id || 'unknown',
+  });
   return forwardCustomerMessage(message, content);
 }
 
@@ -544,6 +573,7 @@ async function connect() {
     auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
     getMessage: async (key) => messageCache.get(messageCacheKey(key)) || outgoingMessages.get(key),
     msgRetryCounterCache,
+    logger: baileysLogger,
     printQRInTerminal: false,
     browser: ['LeonXLab', 'Chrome', '1.0.0'],
   });
