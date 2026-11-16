@@ -12,6 +12,7 @@ function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
   const rows = new Map<string, SessionRow>();
   const legacyRows = new Map(initialLegacyRows.map((row) => [row.key, row]));
   const calls: string[] = [];
+  const rpcCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
 
   function from(table: string) {
     let operation = 'select';
@@ -89,7 +90,46 @@ function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
     return builder;
   }
 
-  return { from, rows, legacyRows, calls };
+  return {
+    from,
+    rows,
+    legacyRows,
+    calls,
+    rpcCalls,
+    async rpc(name: string, args: Record<string, any>) {
+      calls.push(`rpc:${name}`);
+      rpcCalls.push({ name, args });
+      if (name === 'wa_write_session_batch') {
+        const writes = args.p_upserts as SessionRow[];
+        const deletes = args.p_delete_ids as string[];
+        const sessionId = String(args.p_session_id);
+        const nextRows = new Map(rows);
+        for (const id of deletes) {
+          if (id.startsWith(`${sessionId}:`)) nextRows.delete(id);
+        }
+        for (const row of writes) {
+          if (row.session_id !== sessionId || !row.id.startsWith(`${sessionId}:`)) {
+            return { data: null, error: { code: 'SESSION_SCOPE' } };
+          }
+          nextRows.set(row.id, row);
+        }
+        rows.clear();
+        for (const [id, row] of nextRows) rows.set(id, row);
+        return { data: null, error: null };
+      }
+      if (name === 'wa_clear_session_auth') {
+        const sessionId = String(args.p_session_id);
+        for (const [id, row] of rows) {
+          if (row.session_id === sessionId && id !== `${sessionId}:${TICKETS_KEY}`) rows.delete(id);
+        }
+        for (const key of [...legacyRows.keys()]) {
+          if (key.startsWith(`${sessionId}:`)) legacyRows.delete(key);
+        }
+        return { data: null, error: null };
+      }
+      return { data: null, error: { code: 'RPC_NOT_FOUND' } };
+    },
+  };
 }
 
 const tempDirs: string[] = [];
@@ -121,6 +161,25 @@ describe('Supabase WhatsApp auth store', () => {
     expect((await second.state.keys.get('pre-key', ['1']))['1']).toBeNull();
   });
 
+  it('writes and removes entries through one atomic batch RPC', async () => {
+    const supabase = fakeSupabase();
+    const kv = createSupabaseKv(supabase, 'owner');
+    await kv.setMany([
+      ['creds', '{"registered":true}'],
+      ['old-key', null],
+    ]);
+
+    expect(supabase.rpcCalls).toHaveLength(1);
+    expect(supabase.rpcCalls[0]).toMatchObject({
+      name: 'wa_write_session_batch',
+      args: {
+        p_session_id: 'owner',
+        p_upserts: [{ id: 'owner:creds', session_id: 'owner', data: { registered: true } }],
+        p_delete_ids: ['owner:old-key'],
+      },
+    });
+  });
+
   it('copies existing wa_auth rows once and isolates sessions while keeping tickets on clear', async () => {
     const supabase = fakeSupabase([
       { key: 'owner:creds', value: '{"registered":true}' },
@@ -137,14 +196,17 @@ describe('Supabase WhatsApp auth store', () => {
     await owner.clearAuth();
 
     expect([...supabase.rows.values()].map((row) => row.id).sort()).toEqual(['owner:tickets', 'staging:creds']);
-    expect(supabase.calls).toContain('delete:wa_auth');
+    expect(supabase.calls).toContain('rpc:wa_clear_session_auth');
     expect(supabase.legacyRows.has('owner:creds')).toBe(false);
     expect(supabase.legacyRows.has('staging:creds')).toBe(true);
 
     const restarted = createSupabaseKv(supabase, 'owner');
     await restarted.init();
     expect((await restarted.getMany(['creds'])).has('creds')).toBe(false);
-    expect(supabase.calls.filter((call) => call === 'upsert:whatsapp_sessions')).toHaveLength(3);
+    expect(supabase.calls.filter((call) => call === 'rpc:wa_write_session_batch')).toHaveLength(3);
+    expect(supabase.rpcCalls.some(({ name, args }) => name === 'wa_write_session_batch'
+      && args.p_upserts
+      && args.p_delete_ids)).toBe(true);
   });
 });
 

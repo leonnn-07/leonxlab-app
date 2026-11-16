@@ -60,11 +60,7 @@ export function createOutgoingMessageStore({ kv, maxEntries = DEFAULT_MAX_ENTRIE
     messages.set(id, entry);
     prune();
     if (kv) {
-      try {
-        await kv.setMany([[kvKey(id), encodeEntry(entry)]]);
-      } catch (error) {
-        console.error('[bot] cannot persist outgoing message:', error.message);
-      }
+      await kv.setMany([[kvKey(id), encodeEntry(entry)]]);
     }
   }
 

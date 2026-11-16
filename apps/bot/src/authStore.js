@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { join } from 'node:path';
 import { createClient } from '@supabase/supabase-js';
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
+import { createWriteQueue } from './writeQueue.js';
 
 /**
  * Persistent storage for the WhatsApp session (Baileys creds + signal keys) and the ticket store.
@@ -30,6 +31,7 @@ export function createSupabaseKv(supabase, sessionId = 'owner') {
   }
   const idFor = (key) => `${sessionId}:${key}`;
   const prefix = `${sessionId}:`;
+  const writeQueue = createWriteQueue();
   const kv = {
     kind: 'supabase',
     client: supabase,
@@ -74,7 +76,7 @@ export function createSupabaseKv(supabase, sessionId = 'owner') {
       }
       return found;
     },
-    async setMany(entries) {
+    async writeMany(entries) {
       const writes = [];
       const deletes = [];
       for (const [key, value] of entries) {
@@ -90,32 +92,24 @@ export function createSupabaseKv(supabase, sessionId = 'owner') {
         }
         writes.push({ id: idFor(key), session_id: sessionId, data, updated_at: new Date().toISOString() });
       }
-      if (writes.length) {
-        const { error } = await supabase.from(SESSION_TABLE).upsert(writes, { onConflict: 'id' });
-        assertNoSupabaseError(error, `upsert ${SESSION_TABLE}`);
-      }
-      if (deletes.length) {
-        const { error } = await supabase.from(SESSION_TABLE).delete().eq('session_id', sessionId).in('id', deletes);
-        assertNoSupabaseError(error, `delete from ${SESSION_TABLE}`);
+      if (writes.length || deletes.length) {
+        const { error } = await supabase.rpc('wa_write_session_batch', {
+          p_session_id: sessionId,
+          p_upserts: writes,
+          p_delete_ids: deletes,
+        });
+        assertNoSupabaseError(error, `write ${SESSION_TABLE} batch`);
       }
     },
-    async clearAuth() {
-      const { error } = await supabase
-        .from(SESSION_TABLE)
-        .delete()
-        .eq('session_id', sessionId)
-        .neq('id', idFor(TICKETS_KEY));
+    async clearAuthNow() {
+      const { error } = await supabase.rpc('wa_clear_session_auth', { p_session_id: sessionId });
       assertNoSupabaseError(error, `clear ${SESSION_TABLE}`);
-
-      const { error: legacyError } = await supabase
-        .from(LEGACY_TABLE)
-        .delete()
-        .like('key', `${prefix}%`);
-      if (legacyError && legacyError.code !== 'PGRST205' && legacyError.code !== '42P01') {
-        assertNoSupabaseError(legacyError, `clear legacy ${LEGACY_TABLE}`);
-      }
     },
   };
+  kv.setMany = (entries) => writeQueue.enqueue(() => kv.writeMany(entries));
+  kv.setManyWithRetry = (entries) => writeQueue.enqueueWithRetry(() => kv.writeMany(entries));
+  kv.flushWrites = () => writeQueue.flush();
+  kv.clearAuth = () => writeQueue.enqueue(() => kv.clearAuthNow());
   return kv;
 }
 
@@ -130,13 +124,14 @@ export async function useSupabaseAuthState(supabase, sessionId = 'owner') {
 export function createFileKv(dir) {
   const fileOf = (key) => join(dir, `${key.replace(/\//g, '__').replace(/:/g, '-')}.json`);
   const locks = new Map();
+  const writeQueue = createWriteQueue();
   // Serialise operations per file so concurrent writes cannot interleave.
   const withLock = (file, fn) => {
     const next = (locks.get(file) || Promise.resolve()).then(fn, fn);
     locks.set(file, next.catch(() => undefined));
     return next;
   };
-  return {
+  const kv = {
     kind: 'file',
     async init() {
       await fs.mkdir(dir, { recursive: true });
@@ -152,7 +147,7 @@ export function createFileKv(dir) {
       })));
       return found;
     },
-    async setMany(entries) {
+    async writeMany(entries) {
       await fs.mkdir(dir, { recursive: true });
       await Promise.all(entries.map(([key, value]) => withLock(fileOf(key), () => (
         value === null || value === undefined ? fs.unlink(fileOf(key)).catch((error) => {
@@ -160,7 +155,7 @@ export function createFileKv(dir) {
         }) : fs.writeFile(fileOf(key), value)
       ))));
     },
-    async clearAuth() {
+    async clearAuthNow() {
       const files = await fs.readdir(dir).catch((error) => {
         if (error.code === 'ENOENT') return [];
         throw error;
@@ -168,6 +163,11 @@ export function createFileKv(dir) {
       await Promise.all(files.filter((name) => name !== `${TICKETS_KEY}.json`).map((name) => fs.rm(join(dir, name), { recursive: true, force: true })));
     },
   };
+  kv.setMany = (entries) => writeQueue.enqueue(() => kv.writeMany(entries));
+  kv.setManyWithRetry = (entries) => writeQueue.enqueueWithRetry(() => kv.writeMany(entries));
+  kv.flushWrites = () => writeQueue.flush();
+  kv.clearAuth = () => writeQueue.enqueue(() => kv.clearAuthNow());
+  return kv;
 }
 
 /** Baileys AuthenticationState on top of a key/value store (same contract as useMultiFileAuthState). */
@@ -200,7 +200,9 @@ export async function useKvAuthState(kv) {
         },
       },
     },
-    saveCreds: () => kv.setMany([[CREDS_KEY, JSON.stringify(creds, BufferJSON.replacer)]]),
+    saveCreds: () => kv.setManyWithRetry
+      ? kv.setManyWithRetry([[CREDS_KEY, JSON.stringify(creds, BufferJSON.replacer)]])
+      : kv.setMany([[CREDS_KEY, JSON.stringify(creds, BufferJSON.replacer)]]),
   };
 }
 

@@ -1,15 +1,22 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
-import { TICKETS_KEY, createAuthKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
+import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
+import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
+import { CONNECTION_REPLACED_EXIT_CODE, disconnectAction, reconnectDelay } from './reconnectPolicy.js';
+import { createRateLimitedSendQueue } from './writeQueue.js';
+import pino from 'pino';
+import { createSafeBaileysLogger, installSafeConsoleLogging, jidType } from './safeLogging.js';
+
+installSafeConsoleLogging();
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -36,6 +43,13 @@ const ownerLid = String(process.env.OWNER_LID || '').trim();
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
 // Session + tickets: Supabase in production so pairing survives restarts, else authDir.
 const authKv = createAuthKv(process.env, authDir);
+const sessionLease = authKv.kind === 'supabase'
+  ? createSupabaseSessionLease({
+    client: authKv.client,
+    sessionId: authKv.sessionId,
+    lockedBy: `${process.env.DYNO || 'local'}:${randomUUID()}`,
+  })
+  : createLocalSessionLease();
 
 let sock;
 let latestQr = '';
@@ -45,11 +59,19 @@ let connectionState = 'starting';
 let lastConnectionError = null;
 let socketGeneration = 0;
 let reconnectTimer = null;
+let reconnectAttempt = 0;
+let leaseRenewTimer = null;
 let resetInProgress = false;
 let authStoreReady = false;
+let leaseHeld = false;
+let shuttingDown = false;
+let shutdownPromise = null;
+let httpServer;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
+const baileysLogger = createSafeBaileysLogger(pino({ level: 'warn' }));
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
+const sendQueue = createRateLimitedSendQueue();
 const uploadIncomingMedia = createIncomingMediaToR2({
   downloadMediaMessage,
   reuploadRequest: (...args) => sock.updateMediaMessage(...args),
@@ -66,14 +88,39 @@ function cacheMessage(message) {
 }
 
 async function sendMessage(jid, content, options) {
-  const sent = await sock.sendMessage(jid, content, options);
-  cacheMessage(sent);
-  try {
-    await outgoingMessages.save(sent?.key, sent?.message);
-  } catch {
-    // Outbox persistence must not break sending; the merchant can poll status instead.
-  }
-  return sent;
+  return sendQueue.send(jid, async () => {
+    if (!leaseHeld || shuttingDown) {
+      throw Object.assign(new Error('WhatsApp session lease is not active.'), { status: 503 });
+    }
+    try {
+      const sent = await sock.sendMessage(jid, content, options);
+      cacheMessage(sent);
+      try {
+        await outgoingMessages.save(sent?.key, sent?.message);
+      } catch (error) {
+        console.warn('[bot] outgoing message persistence failed', {
+          jidType: jidType(jid),
+          messageId: sent?.key?.id || 'unknown',
+          result: 'persist-failed',
+          errorName: error?.name || 'Error',
+        });
+      }
+      console.info('[bot] WhatsApp message send', {
+        jidType: jidType(jid),
+        messageId: sent?.key?.id || 'unknown',
+        result: 'sent',
+      });
+      return sent;
+    } catch (error) {
+      console.warn('[bot] WhatsApp message send', {
+        jidType: jidType(jid),
+        messageId: options?.messageId || 'unknown',
+        result: 'failed',
+        errorName: error?.name || 'Error',
+      });
+      throw error;
+    }
+  });
 }
 
 // ── ticket store (forwarded customer media → customer chat) ────────────────
@@ -487,29 +534,36 @@ async function handleMessage(message) {
   if (content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage && Object.keys(content).length === 1) return;
   if (isOwner(message)) return handleOwnerMessage(message, content);
   if (await handleCustomerCommand(message, content)) return;
-  console.log(`[bot] customer message (${Object.keys(content)[0] || 'unknown'}) from ${jid}`);
+  console.info('[bot] inbound customer message', {
+    messageType: Object.keys(content)[0] || 'unknown',
+    jidType: jidType(jid),
+    messageId: message.key?.id || 'unknown',
+  });
   return forwardCustomerMessage(message, content);
 }
 
 // ── connection ───────────────────────────────────────────────────────────────
 
-function scheduleReconnect(generation) {
-  if (generation !== socketGeneration || reconnectTimer) return;
+function scheduleReconnect(generation, immediateDelay) {
+  if (generation !== socketGeneration || reconnectTimer || shuttingDown || !leaseHeld) return;
+  const delay = immediateDelay === undefined ? reconnectDelay(reconnectAttempt++) : immediateDelay;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (generation !== socketGeneration) return;
     connect().catch((error) => console.error('[bot] reconnect failed:', error.message));
-  }, 2000);
+  }, delay);
 }
 
 async function connect() {
+  if (shuttingDown || !leaseHeld) return;
   const generation = ++socketGeneration;
+  const previousSock = sock;
+  sock = undefined;
+  previousSock?.end(new Error('Replacing previous WhatsApp socket'));
   connectionState = 'connecting';
   let authState;
   try {
-    authState = authKv.kind === 'supabase'
-      ? await useSupabaseAuthState(authKv.client, authKv.sessionId)
-      : await useKvAuthState(authKv);
+    authState = await useKvAuthState(authKv);
   } catch (error) {
     if (generation === socketGeneration) {
       connectionState = 'session-error';
@@ -517,18 +571,24 @@ async function connect() {
     }
     throw error;
   }
-  if (generation !== socketGeneration) return;
+  if (generation !== socketGeneration || shuttingDown || !leaseHeld) return;
   const { state, saveCreds } = authState;
   const currentSock = makeWASocket({
     auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
     getMessage: async (key) => messageCache.get(messageCacheKey(key)) || outgoingMessages.get(key),
     msgRetryCounterCache,
+    logger: baileysLogger,
     printQRInTerminal: false,
     browser: ['LeonXLab', 'Chrome', '1.0.0'],
   });
   sock = currentSock;
-  currentSock.ev.on('creds.update', () => {
-    if (generation === socketGeneration) saveCreds().catch((error) => console.error('[bot] cannot persist creds:', error.message));
+  currentSock.ev.on('creds.update', async () => {
+    if (generation !== socketGeneration) return;
+    try {
+      await saveCreds();
+    } catch (error) {
+      console.error('[bot] cannot persist creds', { errorName: error?.name || 'Error' });
+    }
   });
   currentSock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (generation !== socketGeneration) return;
@@ -539,6 +599,9 @@ async function connect() {
       qrcodeTerminal.generate(qr, { small: true });
     }
     if (connection === 'open') {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      reconnectAttempt = 0;
       ready = true;
       latestQr = '';
       connectedAt = new Date().toISOString();
@@ -552,11 +615,32 @@ async function connect() {
       connectionState = 'closed';
       lastConnectionError = lastDisconnect?.error?.message || null;
       const code = lastDisconnect?.error?.output?.statusCode;
-      if (code === DisconnectReason.loggedOut) {
-        // Session revoked from the phone: wipe it and start over with a fresh QR (tickets are kept).
-        authKv.clearAuth()
-          .then(() => scheduleReconnect(generation))
-          .catch((error) => console.error('[bot] cannot clear session:', error.message));
+      const action = disconnectAction(code, DisconnectReason);
+      if (sock === currentSock) sock = undefined;
+      if (action === 'stop') {
+        console.error('[bot] WhatsApp connection was replaced; automatic reconnect is disabled');
+        void shutdown('connection-replaced', { exitCode: CONNECTION_REPLACED_EXIT_CODE });
+        return;
+      }
+      if (action === 'manual-pairing') {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        socketGeneration += 1;
+        connectionState = 'pairing-required';
+        void (async () => {
+          try {
+            await authKv.flushWrites();
+            await authKv.clearAuth();
+            console.error('[bot] WhatsApp logged out; auth cleared, manual pairing is required');
+          } catch (error) {
+            connectionState = 'pairing-required-error';
+            console.error('[bot] logged-out auth clear failed; manual pairing is required', { errorName: error?.name || 'Error' });
+          }
+        })();
+        return;
+      }
+      if (action === 'immediate') {
+        scheduleReconnect(generation, 0);
         return;
       }
       scheduleReconnect(generation);
@@ -566,7 +650,18 @@ async function connect() {
     if (generation !== socketGeneration) return;
     for (const message of messages) {
       cacheMessage(message);
-      if (message.key.fromMe) outgoingMessages.save(message.key, message.message);
+      if (message.key.fromMe) {
+        try {
+          await outgoingMessages.save(message.key, message.message);
+        } catch (error) {
+          console.warn('[bot] outgoing message persistence failed', {
+            jidType: jidType(message.key.remoteJid),
+            messageId: message.key.id || 'unknown',
+            result: 'persist-failed',
+            errorName: error?.name || 'Error',
+          });
+        }
+      }
     }
     if (type !== 'notify') return;
     for (const message of messages) {
@@ -581,6 +676,7 @@ async function connect() {
 
 async function regenerateQr() {
   if (!authStoreReady) throw Object.assign(new Error('Penyimpanan sesi WhatsApp belum siap.'), { status: 503 });
+  if (!leaseHeld || shuttingDown) throw Object.assign(new Error('WhatsApp session lease tidak aktif.'), { status: 503 });
   if (ready) throw Object.assign(new Error('WhatsApp sudah terhubung.'), { status: 409 });
   if (resetInProgress) throw Object.assign(new Error('Permintaan QR baru sedang diproses.'), { status: 409 });
 
@@ -714,10 +810,107 @@ app.post('/api/send-otp', requireInternal, async (req, res) => {
   }
 });
 
-app.listen(port, () => {
+httpServer = app.listen(port, () => {
   console.log(`Baileys bot service listening on http://localhost:${port} (session store: ${authKv.kind})`);
   start();
 });
+
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function acquireLeaseBeforeConnecting() {
+  let waitingLogged = false;
+  while (!shuttingDown) {
+    try {
+      if (await sessionLease.acquireOrRenew()) {
+        leaseHeld = true;
+        connectionState = 'lease-held';
+        console.info('[bot] WhatsApp session lease acquired');
+        return true;
+      }
+      if (!waitingLogged) {
+        console.info('[bot] another process holds the WhatsApp session lease; waiting');
+        waitingLogged = true;
+      }
+      connectionState = 'waiting-for-lease';
+    } catch (error) {
+      console.error('[bot] session lease acquisition failed', { errorName: error?.name || 'Error' });
+      connectionState = 'lease-error';
+    }
+    await wait(3000);
+  }
+  return false;
+}
+
+function scheduleLeaseRenewal() {
+  clearTimeout(leaseRenewTimer);
+  if (shuttingDown || !leaseHeld) return;
+  leaseRenewTimer = setTimeout(async () => {
+    leaseRenewTimer = null;
+    if (shuttingDown || !leaseHeld) return;
+    try {
+      if (!await sessionLease.acquireOrRenew()) {
+        throw new Error('lease ownership was lost');
+      }
+      scheduleLeaseRenewal();
+    } catch (error) {
+      console.error('[bot] session lease renewal failed; stopping WhatsApp sends', { errorName: error?.name || 'Error' });
+      leaseHeld = false;
+      ready = false;
+      connectionState = 'lease-lost';
+      await shutdown('lease-lost', { exitCode: 1 });
+    }
+  }, 10_000);
+  leaseRenewTimer.unref?.();
+}
+
+async function shutdown(signal, { exitCode = 0 } = {}) {
+  if (shutdownPromise) return shutdownPromise;
+  shuttingDown = true;
+  ready = false;
+  connectionState = 'stopping';
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  clearTimeout(leaseRenewTimer);
+  leaseRenewTimer = null;
+  const deadline = setTimeout(() => {
+    console.error('[bot] graceful shutdown exceeded 20 seconds');
+    process.exit(1);
+  }, 20_000);
+
+  shutdownPromise = (async () => {
+    console.info(`[bot] ${signal}; closing WhatsApp and flushing session writes`);
+    if (httpServer?.listening) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+    const previousSock = sock;
+    sock = undefined;
+    socketGeneration += 1;
+    previousSock?.end(new Error(`WhatsApp bot stopping: ${signal}`));
+    try {
+      await sendQueue.flush();
+      await ticketSave;
+      await authKv.flushWrites();
+    } catch (error) {
+      console.error('[bot] session write flush failed', { errorName: error?.name || 'Error' });
+      exitCode = 1;
+    }
+    try {
+      await sessionLease.release();
+      leaseHeld = false;
+    } catch (error) {
+      console.error('[bot] session lease release failed', { errorName: error?.name || 'Error' });
+      exitCode = 1;
+    }
+    clearTimeout(deadline);
+    process.exit(exitCode);
+  })();
+  return shutdownPromise;
+}
+
+process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+process.on('SIGINT', () => { void shutdown('SIGINT'); });
 
 /** Opens the session store and connects; retried so a database hiccup at boot does not leave the bot offline. */
 async function start(attempt = 1) {
@@ -725,6 +918,11 @@ async function start(attempt = 1) {
     await authKv.init();
     authStoreReady = true;
     await loadTickets();
+    if (!leaseHeld) {
+      const acquired = await acquireLeaseBeforeConnecting();
+      if (!acquired) return;
+      scheduleLeaseRenewal();
+    }
     await connect();
   } catch (error) {
     connectionState = 'startup-error';
