@@ -12,6 +12,7 @@ import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
 import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
 import { CONNECTION_REPLACED_EXIT_CODE, disconnectAction, reconnectDelay } from './reconnectPolicy.js';
+import { createRateLimitedSendQueue } from './writeQueue.js';
 import pino from 'pino';
 import { createSafeBaileysLogger, installSafeConsoleLogging, jidType } from './safeLogging.js';
 
@@ -70,6 +71,7 @@ const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useC
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
 const baileysLogger = createSafeBaileysLogger(pino({ level: 'warn' }));
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
+const sendQueue = createRateLimitedSendQueue();
 const uploadIncomingMedia = createIncomingMediaToR2({
   downloadMediaMessage,
   reuploadRequest: (...args) => sock.updateMediaMessage(...args),
@@ -86,37 +88,39 @@ function cacheMessage(message) {
 }
 
 async function sendMessage(jid, content, options) {
-  if (!leaseHeld || shuttingDown) {
-    throw Object.assign(new Error('WhatsApp session lease is not active.'), { status: 503 });
-  }
-  try {
-    const sent = await sock.sendMessage(jid, content, options);
-    cacheMessage(sent);
+  return sendQueue.send(jid, async () => {
+    if (!leaseHeld || shuttingDown) {
+      throw Object.assign(new Error('WhatsApp session lease is not active.'), { status: 503 });
+    }
     try {
-      await outgoingMessages.save(sent?.key, sent?.message);
-    } catch (error) {
-      console.warn('[bot] outgoing message persistence failed', {
+      const sent = await sock.sendMessage(jid, content, options);
+      cacheMessage(sent);
+      try {
+        await outgoingMessages.save(sent?.key, sent?.message);
+      } catch (error) {
+        console.warn('[bot] outgoing message persistence failed', {
+          jidType: jidType(jid),
+          messageId: sent?.key?.id || 'unknown',
+          result: 'persist-failed',
+          errorName: error?.name || 'Error',
+        });
+      }
+      console.info('[bot] WhatsApp message send', {
         jidType: jidType(jid),
         messageId: sent?.key?.id || 'unknown',
-        result: 'persist-failed',
+        result: 'sent',
+      });
+      return sent;
+    } catch (error) {
+      console.warn('[bot] WhatsApp message send', {
+        jidType: jidType(jid),
+        messageId: options?.messageId || 'unknown',
+        result: 'failed',
         errorName: error?.name || 'Error',
       });
+      throw error;
     }
-    console.info('[bot] WhatsApp message send', {
-      jidType: jidType(jid),
-      messageId: sent?.key?.id || 'unknown',
-      result: 'sent',
-    });
-    return sent;
-  } catch (error) {
-    console.warn('[bot] WhatsApp message send', {
-      jidType: jidType(jid),
-      messageId: options?.messageId || 'unknown',
-      result: 'failed',
-      errorName: error?.name || 'Error',
-    });
-    throw error;
-  }
+  });
 }
 
 // ── ticket store (forwarded customer media → customer chat) ────────────────
@@ -641,7 +645,18 @@ async function connect() {
     if (generation !== socketGeneration) return;
     for (const message of messages) {
       cacheMessage(message);
-      if (message.key.fromMe) outgoingMessages.save(message.key, message.message);
+      if (message.key.fromMe) {
+        try {
+          await outgoingMessages.save(message.key, message.message);
+        } catch (error) {
+          console.warn('[bot] outgoing message persistence failed', {
+            jidType: jidType(message.key.remoteJid),
+            messageId: message.key.id || 'unknown',
+            result: 'persist-failed',
+            errorName: error?.name || 'Error',
+          });
+        }
+      }
     }
     if (type !== 'notify') return;
     for (const message of messages) {
@@ -869,6 +884,7 @@ async function shutdown(signal, { exitCode = 0 } = {}) {
     socketGeneration += 1;
     previousSock?.end(new Error(`WhatsApp bot stopping: ${signal}`));
     try {
+      await sendQueue.flush();
       await ticketSave;
       await authKv.flushWrites();
     } catch (error) {

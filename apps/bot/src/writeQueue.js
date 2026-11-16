@@ -39,3 +39,28 @@ export function createWriteQueue({ retryDelaysMs = DEFAULT_RETRY_DELAYS_MS, wait
     },
   };
 }
+
+export function createRateLimitedSendQueue({ spacingMs = 1000, now = Date.now, wait = sleep } = {}) {
+  const queue = createWriteQueue();
+  let lastJid = null;
+  let lastSentAt = 0;
+
+  return {
+    send(jid, operation) {
+      return queue.enqueue(async () => {
+        const remaining = spacingMs - (now() - lastSentAt);
+        if (lastJid !== null && jid !== lastJid && remaining > 0) {
+          await wait(remaining);
+        }
+        const result = await operation();
+        lastJid = jid;
+        lastSentAt = now();
+        return result;
+      });
+    },
+    flush: queue.flush,
+    get pending() {
+      return queue.pending;
+    },
+  };
+}

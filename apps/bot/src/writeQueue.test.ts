@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain JS module without type declarations
-import { createWriteQueue } from './writeQueue.js';
+import { createRateLimitedSendQueue, createWriteQueue } from './writeQueue.js';
 
 describe('session write queue', () => {
   it('runs writes FIFO and continues after a failed write', async () => {
@@ -58,5 +58,25 @@ describe('session write queue', () => {
     await expect(queue.enqueueWithRetry(write)).resolves.toBe('saved');
     expect(write).toHaveBeenCalledTimes(4);
     expect(delays).toEqual([200, 600, 1800]);
+  });
+
+  it('spaces sends to different JIDs but not consecutive sends to the same JID', async () => {
+    let clock = 0;
+    const delays: number[] = [];
+    const queue = createRateLimitedSendQueue({
+      now: () => clock,
+      wait: async (milliseconds: number) => {
+        delays.push(milliseconds);
+        clock += milliseconds;
+      },
+    });
+    const sent: string[] = [];
+
+    await queue.send('chat-a', async () => { sent.push('a1'); clock += 20; });
+    await queue.send('chat-a', async () => { sent.push('a2'); clock += 20; });
+    await queue.send('chat-b', async () => { sent.push('b1'); clock += 20; });
+
+    expect(sent).toEqual(['a1', 'a2', 'b1']);
+    expect(delays).toEqual([1000]);
   });
 });
