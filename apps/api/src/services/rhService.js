@@ -1,12 +1,15 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { getDb } from '@database/connection';
-import { deletePublicFile, isSupabaseStorageConfigured, publicObjectSize, publicUrl, savePublicFile, signedUploadUrl } from './storageService.js';
+import { config } from '../config.js';
+import { deletePrivateFile, privateObjectSize, privateUploadUrl, savePrivateFile } from './storageService.js';
+import { isR2Configured, r2Put } from './r2Service.js';
 /**
  * ReleaseHub (SaaS product): update & installer distribution for the customer's own desktop apps.
  *
  *  - One purchase = one project (Rp/bulan). Renewal extends a project instead of creating a new one.
  *  - A project has versions (semver) per channel; each version carries a JSON change list and exactly
- *    one installer file (a silent installer) stored in the public `releases` bucket.
+ *    one installer file (a silent installer) stored in the private R2 bucket.
  *  - Apps poll `GET /api/rh/v1/projects/:projectId/latest?current=x.y.z` (no secret) or receive a
  *    signed webhook when a version is published.
  */
@@ -84,9 +87,9 @@ function publicVersion(row) {
         notes: parseNotes(row.notes),
         publishedAt: row.publishedAt,
         file: row.fileUrl ? {
-            name: row.fileName, url: row.fileUrl, size: Number(row.fileSize || 0), sha256: row.sha256, silentArgs: row.silentArgs || '',
-            // upload = stored by ReleaseHub; github / url = hosted elsewhere and linked.
-            source: row.filePath ? 'upload' : GITHUB_ASSET.test(row.fileUrl) ? 'github' : 'url',
+            name: row.fileName, url: `${config.appUrl}/api/rh/v1/projects/${encodeURIComponent(row.projectId)}/versions/${encodeURIComponent(row.version)}/download`,
+            size: Number(row.fileSize || 0), sha256: row.sha256, silentArgs: row.silentArgs || '',
+            source: row.filePath ? 'r2' : 'migration_required',
         } : null,
         createdAt: row.createdAt,
     };
@@ -132,32 +135,7 @@ async function githubAsset(url) {
     if (!found)
         throw new RhError(`File "${name}" tidak ada di release ${tag}`, 404, 'github_asset_not_found');
     const digest = found.digest && /^sha256:[a-f0-9]{64}$/i.test(found.digest) ? found.digest.slice(7).toLowerCase() : null;
-    return { name, size: found.size, sha256: digest };
-}
-/** HEAD with manually followed redirects, so a redirect can never lead to a private address. */
-async function probeUrl(url) {
-    let current = url;
-    for (let hop = 0; hop < 5; hop += 1) {
-        if (!isPublicHttpsUrl(current))
-            throw new RhError('URL (atau redirect-nya) harus https publik', 400, 'invalid_url');
-        let response;
-        try {
-            response = await fetch(current, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(8000) });
-        }
-        catch {
-            throw new RhError('URL file tidak dapat dihubungi', 502, 'url_unreachable');
-        }
-        const location = response.headers.get('location');
-        if (response.status >= 300 && response.status < 400 && location) {
-            current = new URL(location, current).toString();
-            continue;
-        }
-        if (!response.ok)
-            throw new RhError(`URL file membalas HTTP ${response.status}. File harus bisa diunduh publik tanpa login.`, 400, 'url_not_downloadable');
-        const length = Number(response.headers.get('content-length') || 0);
-        return { name: decodeURIComponent(new URL(url).pathname.split('/').pop() || ''), size: length || null, sha256: null };
-    }
-    throw new RhError('Terlalu banyak redirect', 400, 'invalid_url');
+    return { name, size: found.size, sha256: digest, downloadUrl: `https://api.github.com/repos/${owner}/${repo}/releases/assets/${found.id}` };
 }
 function safeFileName(name) {
     const cleaned = name.replace(/[^\w.-]+/g, '_').replace(/^\.+/, '').slice(0, 120);
@@ -202,6 +180,14 @@ export const rhService = {
     },
     async byProjectId(projectId) {
         return getDb().get('SELECT * FROM rh_projects WHERE projectId = ?', [projectId]);
+    },
+    async requireActiveProject(projectId) {
+        const project = await this.byProjectId(projectId);
+        if (!project)
+            throw new RhError('Project tidak ditemukan', 404, 'project_not_found');
+        if (!projectActive(project))
+            throw new RhError('Langganan project ini sudah berakhir', 402, 'subscription_expired');
+        return project;
     },
     /** Owner view for the order page (includes secrets; the order id itself is the access secret). */
     async ownerView(projectId) {
@@ -285,56 +271,66 @@ export const rhService = {
     },
     /** Exactly one installer per version: a new upload replaces the previous file of that (draft) version. */
     async prepareUpload(project, version, fileName) {
+        if (process.env.NODE_ENV === 'production' && !isR2Configured()) {
+            throw new RhError('R2 belum dikonfigurasi untuk upload installer', 503, 'storage_unavailable');
+        }
         const row = await this.requireVersion(project, version);
         if (row.status === 'published')
             throw new RhError('Versi sudah dipublikasikan; buat versi baru untuk file baru', 409, 'already_published');
         const name = safeFileName(fileName);
         const objectPath = `${project.projectId}/${version}/${name}`;
         if (row.filePath && row.filePath !== objectPath)
-            await deletePublicFile(RELEASE_BUCKET, row.filePath);
+            await deletePrivateFile(row.filePath);
         await getDb().run('UPDATE rh_versions SET fileName = ?, filePath = ?, fileUrl = NULL, fileSize = NULL, sha256 = NULL, updatedAt = ? WHERE id = ?', [name, objectPath, new Date().toISOString(), row.id]);
-        const uploadUrl = await signedUploadUrl(RELEASE_BUCKET, objectPath);
+        const uploadUrl = await privateUploadUrl(objectPath);
         return { fileName: name, objectPath, uploadUrl, method: 'PUT', maxBytes: MAX_RELEASE_BYTES, direct: !uploadUrl };
     },
-    /**
-     * Links an installer hosted elsewhere (typically a GitHub Release asset) instead of uploading it.
-     * The URL must be publicly downloadable because the customer's app fetches it directly.
-     */
+    /** Copies a GitHub Release asset into private R2; client updaters never receive the GitHub URL. */
     async linkExternalFile(project, version, input) {
         const row = await this.requireVersion(project, version);
         if (row.status === 'published')
             throw new RhError('Versi sudah dipublikasikan; buat versi baru untuk file baru', 409, 'already_published');
+        if (process.env.NODE_ENV === 'production' && !isR2Configured()) {
+            throw new RhError('R2 belum dikonfigurasi untuk impor installer', 503, 'storage_unavailable');
+        }
         const url = input.url.trim();
-        if (!isPublicHttpsUrl(url))
-            throw new RhError('URL harus https publik dengan nama domain', 400, 'invalid_url');
+        if (!GITHUB_ASSET.test(url))
+            throw new RhError('Hanya aset GitHub Release yang dapat diimpor. Unggah URL lain sebagai file.', 400, 'github_asset_required');
         const supplied = input.sha256?.trim().toLowerCase() || null;
         if (supplied && !/^[a-f0-9]{64}$/.test(supplied))
             throw new RhError('sha256 harus 64 karakter hex', 400, 'invalid_request');
-        let info;
-        if (GITHUB_ASSET.test(url)) {
-            const asset = await githubAsset(url);
-            info = asset === 'rate_limited' ? await probeUrl(url) : asset;
-        }
-        else {
-            info = await probeUrl(url);
-        }
+        const info = await githubAsset(url);
+        if (info === 'rate_limited')
+            throw new RhError('GitHub API membatasi permintaan. Coba lagi atau gunakan token read-only.', 429, 'github_rate_limited');
         if (info.sha256 && supplied && info.sha256 !== supplied)
             throw new RhError('sha256 tidak cocok dengan digest file di GitHub', 400, 'checksum_mismatch');
         if (info.size && info.size > 4 * 1024 * 1024 * 1024)
             throw new RhError('File terlalu besar', 413, 'too_large');
         const name = safeFileName(input.fileName || info.name);
-        if (row.filePath)
-            await deletePublicFile(RELEASE_BUCKET, row.filePath);
+        const objectPath = `${project.projectId}/${version}/${name}`;
+        const headers = { Accept: 'application/octet-stream', 'User-Agent': 'LeonXLab-ReleaseHub' };
+        if (process.env.GITHUB_TOKEN)
+            headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+        const response = await fetch(info.downloadUrl, { headers, redirect: 'follow', signal: AbortSignal.timeout(60_000) });
+        if (!response.ok || !response.body)
+            throw new RhError(`File GitHub tidak dapat diunduh (HTTP ${response.status})`, 502, 'github_asset_unavailable');
+        if (isR2Configured())
+            await r2Put(objectPath, Readable.fromWeb(response.body), info.size || undefined);
+        else
+            await savePrivateFile(objectPath, Buffer.from(await response.arrayBuffer()));
+        if (row.filePath && row.filePath !== objectPath)
+            await deletePrivateFile(row.filePath);
         const sha256 = info.sha256 || supplied;
-        await getDb().run('UPDATE rh_versions SET fileName = ?, filePath = NULL, fileUrl = ?, fileSize = ?, sha256 = ?, updatedAt = ? WHERE id = ?', [name, url, info.size, sha256, new Date().toISOString(), row.id]);
-        return publicVersion({ ...row, fileName: name, filePath: null, fileUrl: url, fileSize: info.size, sha256 });
+        const fileUrl = `${config.appUrl}/api/rh/v1/projects/${encodeURIComponent(project.projectId)}/versions/${encodeURIComponent(version)}/download`;
+        await getDb().run('UPDATE rh_versions SET fileName = ?, filePath = ?, fileUrl = ?, fileSize = ?, sha256 = ?, updatedAt = ? WHERE id = ?', [name, objectPath, fileUrl, info.size, sha256, new Date().toISOString(), row.id]);
+        return publicVersion({ ...row, fileName: name, filePath: objectPath, fileUrl, fileSize: info.size, sha256 });
     },
     /** Direct upload through the API (development, or small files). */
     async uploadDirect(project, version, fileName, data) {
-        if (isSupabaseStorageConfigured() && data.length > MAX_DIRECT_UPLOAD_BYTES)
+        if (isR2Configured() && data.length > MAX_DIRECT_UPLOAD_BYTES)
             throw new RhError('File besar harus memakai upload-url (signed upload)', 413, 'too_large');
         const prepared = await this.prepareUpload(project, version, fileName);
-        await savePublicFile(RELEASE_BUCKET, prepared.objectPath, 'application/octet-stream', data);
+        await savePrivateFile(prepared.objectPath, data);
         return this.finalizeFile(project, version, createHash('sha256').update(data).digest('hex'));
     },
     /** Confirms the stored file (size check) and records its checksum supplied by the uploader. */
@@ -342,29 +338,30 @@ export const rhService = {
         const row = await this.requireVersion(project, version);
         if (!row.filePath)
             throw new RhError('Belum ada file untuk versi ini', 409, 'no_file');
-        const size = await publicObjectSize(RELEASE_BUCKET, row.filePath);
+        const size = await privateObjectSize(row.filePath);
         if (!size)
             throw new RhError('File belum terunggah ke storage', 409, 'file_missing');
         if (size > MAX_RELEASE_BYTES) {
-            await deletePublicFile(RELEASE_BUCKET, row.filePath);
+            await deletePrivateFile(row.filePath);
             throw new RhError(`File melebihi batas ${Math.round(MAX_RELEASE_BYTES / 1048576)} MB`, 413, 'too_large');
         }
-        const fileUrl = publicUrl(RELEASE_BUCKET, row.filePath);
+        const fileUrl = `${config.appUrl}/api/rh/v1/projects/${encodeURIComponent(project.projectId)}/versions/${encodeURIComponent(version)}/download`;
         const checksum = sha256 && /^[a-f0-9]{64}$/i.test(sha256) ? sha256.toLowerCase() : row.sha256;
         await getDb().run('UPDATE rh_versions SET fileUrl = ?, fileSize = ?, sha256 = ?, updatedAt = ? WHERE id = ?', [fileUrl, size, checksum, new Date().toISOString(), row.id]);
         return publicVersion({ ...row, fileUrl, fileSize: size, sha256: checksum });
     },
-    async publish(project, version) {
+    async publish(project, version, patch = {}) {
         let row = await this.requireVersion(project, version);
         if (!row.fileUrl) {
             await this.finalizeFile(project, version);
             row = await this.requireVersion(project, version);
         }
         const now = new Date().toISOString();
-        if (row.status !== 'published') {
-            await getDb().run("UPDATE rh_versions SET status = 'published', publishedAt = ?, updatedAt = ? WHERE id = ?", [now, now, row.id]);
-        }
-        const published = publicVersion({ ...row, status: 'published', publishedAt: row.publishedAt || now });
+        const notes = patch.notes === undefined ? row.notes : JSON.stringify(patch.notes);
+        const mandatory = patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0;
+        const silentArgs = patch.silentArgs ?? row.silentArgs ?? '';
+        await getDb().run("UPDATE rh_versions SET notes = ?, mandatory = ?, silentArgs = ?, status = 'published', publishedAt = COALESCE(publishedAt, ?), updatedAt = ? WHERE id = ?", [notes, mandatory, silentArgs, now, now, row.id]);
+        const published = publicVersion((await this.requireVersion(project, version)));
         void this.fireWebhook(project, published);
         return published;
     },
@@ -376,7 +373,7 @@ export const rhService = {
     async deleteVersion(project, version) {
         const row = await this.requireVersion(project, version);
         if (row.filePath)
-            await deletePublicFile(RELEASE_BUCKET, row.filePath);
+            await deletePrivateFile(row.filePath);
         await getDb().run('DELETE FROM rh_versions WHERE id = ?', [row.id]);
     },
     /** Public update check used by the customer's app. */

@@ -47,7 +47,7 @@ function Login({ onReady }: { onReady: (session: Session) => void }) {
       const firebase = new FirebaseSession(body.realtime as FirebaseConfig);
       await firebase.signIn(body.token);
       const wrapped = await firebase.request<any>('GET', `dx3/${appId}/keys`);
-      if (!wrapped) throw new Error('Output App belum menyiapkan kunci data. Pastikan DonasiX3 di Output sedang online.');
+      if (!wrapped) throw new Error('Output App belum menyiapkan kunci data. Pastikan Fabiola di Output sedang online.');
       const key = await unwrapDataKey(wrapped, pin, appId);
       localStorage.setItem('dx3_operator', operator);
       onReady({ appId, title: body.app.title || appId, organizer: body.app.organizer || '', firebase, key });
@@ -63,7 +63,7 @@ function Login({ onReady }: { onReady: (session: Session) => void }) {
     <main className="min-h-screen bg-slate-50 px-4 py-10 text-slate-900">
       <div className="mx-auto grid max-w-5xl gap-6 md:grid-cols-[1fr_380px]">
         <section>
-          <p className="text-xs uppercase tracking-[0.25em] text-blue-700">DonasiX3 · Input App</p>
+          <p className="text-xs uppercase tracking-[0.25em] text-blue-700">Fabiola · Input App</p>
           <h1 className="mt-2 text-3xl font-bold">Pilih Output (acara)</h1>
           <div className="mt-5 flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3">
             <Search className="h-4 w-4 text-slate-500" />
@@ -90,7 +90,7 @@ function Login({ onReady }: { onReady: (session: Session) => void }) {
             <input value={selected?.appId || manualId} onChange={(e) => { setSelected(null); setManualId(e.target.value.toUpperCase()); }} placeholder="DX3-XXXXXXXX"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 font-mono text-slate-900 outline-none focus:border-blue-500" />
           </label>
-          <label className="block text-sm text-slate-500">PIN (dari layar DonasiX3 Output)
+          <label className="block text-sm text-slate-500">PIN (dari layar Fabiola Output)
             <input value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" type="password" autoComplete="off" placeholder="••••••"
               className="mt-1 w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2.5 font-mono text-xl tracking-[0.4em] text-slate-900 outline-none focus:border-blue-500" />
           </label>

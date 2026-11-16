@@ -19,7 +19,7 @@ const COPY: Record<string, Copy> = {
     titlePlaceholder: 'Makan Malam Jamuan Penggalangan Dana',
     org: 'Penyelenggara',
     orgPlaceholder: 'Panitia Pembangunan',
-    deliver: ['Kode lisensi 20 karakter untuk aplikasi DonasiX3', 'Aktif di 3 perangkat (Output dan cadangan)', 'Kode offline untuk PC tanpa internet', 'Input App multi-operator di leonxlab.app/input'],
+    deliver: ['Kode lisensi 20 karakter untuk aplikasi Fabiola', 'Aktif di 3 perangkat (Output dan cadangan)', 'Kode offline untuk PC tanpa internet', 'Input App multi-operator di leonxlab.app/input'],
     sent: 'Kode lisensi dikirim ke nomor ini',
   },
   'license-manager': {

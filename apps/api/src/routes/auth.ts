@@ -35,10 +35,13 @@ authRoutes.post('/request-otp', otpLimiter, async (req, res) => {
   }
 
   const result = await authService.requestOtp(parsed.data) as
-    | { ok: true; message: string; otp?: string; phone?: string; status?: number }
-    | { ok: false; message: string; status?: number; otp?: undefined; phone?: undefined };
+    | { ok: true; message: string; otp?: string; phone?: string; status?: number; resendAfterSeconds?: number }
+    | { ok: false; message: string; status?: number; otp?: undefined; phone?: undefined; retryAfterSeconds?: number };
 
   if (!result.ok) {
+    if (result.status === 429 && result.retryAfterSeconds) {
+      res.set('Retry-After', String(result.retryAfterSeconds));
+    }
     return res.status(result.status ?? 400).json(result);
   }
 

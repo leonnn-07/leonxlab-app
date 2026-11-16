@@ -6,6 +6,8 @@ import { getDb } from '@database/connection';
 import { config } from '../config.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
+const RESEND_COOLDOWNS_MS = [60_000, 3 * 60_000, 5 * 60_000];
+const PENDING_SEND_TTL_MS = 30_000;
 const OWNER_PHONE = '+6285921352007';
 const otpStore = new Map<string, { otp: string; expiresAt: number; attempts: number }>();
 const MAX_OTP_ATTEMPTS = 5;
@@ -98,6 +100,48 @@ function issueOtp(phone: string) {
   return otp;
 }
 
+function resendCooldownMs(sendCount: number) {
+  return RESEND_COOLDOWNS_MS[Math.min(Math.max(sendCount - 1, 0), RESEND_COOLDOWNS_MS.length - 1)]!;
+}
+
+async function reserveOtpSend(phone: string) {
+  const db = getDb();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const pendingToken = randomUUID();
+
+  return db.tx(async (tx) => {
+    const select = `SELECT sendCount, lastSentAt, pendingAt FROM auth_otp_cooldowns WHERE phone = ?${tx.dialect === 'postgres' ? ' FOR UPDATE' : ''}`;
+    let state = await tx.get(select, [phone]);
+
+    if (!state) {
+      const inserted = await tx.run(
+        'INSERT INTO auth_otp_cooldowns (phone, sendCount, lastSentAt, pendingAt, pendingToken) VALUES (?, 0, NULL, ?, ?) ON CONFLICT(phone) DO NOTHING',
+        [phone, nowIso, pendingToken],
+      );
+      if (inserted.changes) return { ok: true as const, pendingToken, sendCount: 0 };
+      state = await tx.get(select, [phone]);
+    }
+
+    const pendingAt = state?.pendingAt ? Date.parse(state.pendingAt) : NaN;
+    if (Number.isFinite(pendingAt) && now < pendingAt + PENDING_SEND_TTL_MS) {
+      return { ok: false as const, retryAfterSeconds: Math.max(1, Math.ceil((pendingAt + PENDING_SEND_TTL_MS - now) / 1000)), message: 'Permintaan OTP sedang diproses. Coba lagi sebentar.' };
+    }
+
+    const sendCount = Number(state?.sendCount || 0);
+    const lastSentAt = state?.lastSentAt ? Date.parse(state.lastSentAt) : NaN;
+    if (Number.isFinite(lastSentAt)) {
+      const retryAfterSeconds = Math.ceil((lastSentAt + resendCooldownMs(sendCount) - now) / 1000);
+      if (retryAfterSeconds > 0) {
+        return { ok: false as const, retryAfterSeconds, message: `Tunggu ${retryAfterSeconds} detik sebelum meminta kode OTP lagi.` };
+      }
+    }
+
+    await tx.run('UPDATE auth_otp_cooldowns SET pendingAt = ?, pendingToken = ? WHERE phone = ?', [nowIso, pendingToken, phone]);
+    return { ok: true as const, pendingToken, sendCount };
+  });
+}
+
 /** Checks an OTP; the code is burned after too many wrong guesses so it cannot be brute-forced. */
 function checkOtp(phone: string, otp: string) {
   const entry = otpStore.get(phone);
@@ -127,18 +171,32 @@ export const authService = {
       return { ok: false, message: 'Nomor telepon tidak valid untuk OTP WhatsApp.' };
     }
 
+    const reservation = await reserveOtpSend(phone);
+    if (!reservation.ok) {
+      return { ok: false, status: 429, message: reservation.message, retryAfterSeconds: reservation.retryAfterSeconds };
+    }
+
     const otp = issueOtp(phone);
     const delivery = await sendOtpViaWhatsApp(phone, otp);
     if (!delivery.ok) {
       otpStore.delete(phone);
+      await getDb().run('UPDATE auth_otp_cooldowns SET pendingAt = NULL, pendingToken = NULL WHERE phone = ? AND pendingToken = ?', [phone, reservation.pendingToken]);
       return { ok: false, status: delivery.status === 503 || delivery.status === 0 ? 503 : 502, message: delivery.message || 'Gagal mengirim OTP via WhatsApp.' };
     }
+
+    const lastSentAt = new Date().toISOString();
+    await getDb().run(
+      'UPDATE auth_otp_cooldowns SET sendCount = sendCount + 1, lastSentAt = ?, pendingAt = NULL, pendingToken = NULL WHERE phone = ? AND pendingToken = ?',
+      [lastSentAt, phone, reservation.pendingToken],
+    );
+    const resendAfterSeconds = Math.floor(resendCooldownMs(reservation.sendCount + 1) / 1000);
 
     return {
       ok: true,
       message: 'OTP telah dikirim ke nomor telepon Anda.',
       otp: isDevOtpVisible() ? otp : undefined,
       phone,
+      resendAfterSeconds,
     };
   },
 

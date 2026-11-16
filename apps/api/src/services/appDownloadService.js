@@ -1,18 +1,13 @@
-import { randomBytes, randomUUID } from 'node:crypto';
-import { Readable } from 'node:stream';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { getDb } from '@database/connection';
 import { deletePrivateFile, openPrivateObject, privateObjectSize, privateUploadUrl, savePrivateFile } from './storageService.js';
-import { GITHUB_ASSET, isPublicHttpsUrl } from './rhService.js';
+import { isR2Configured } from './r2Service.js';
 /**
  * Protected app downloads (store apps such as DonasiX3 or DSTC Agitator).
  *
- *  - The installer lives in the private `app-files` bucket or behind a URL the server fetches
- *    (a private GitHub Release asset with GITHUB_TOKEN works). The real location is never sent to
- *    the browser.
- *  - A signed-in user asks for a ticket (optionally entering the install password); the ticket is a
- *    random token valid for 60 seconds and only from the same IP, so a copied link is useless.
- *  - access 'login' = any signed-in user; 'granted' = only users the admin assigned the app to.
+ * Files are stored in private R2. The Worker validates a 60-second, IP-bound ticket and asks this
+ * service to consume it once before returning the object.
  */
 export class DownloadError extends Error {
     status;
@@ -63,19 +58,62 @@ async function upsert(productId, patch) {
     }
     return next;
 }
-async function githubDownload(url) {
-    const [, owner, repo, tag, asset] = GITHUB_ASSET.exec(url);
-    const headers = { 'User-Agent': 'LeonXLab-Store', 'X-GitHub-Api-Version': '2022-11-28', Accept: 'application/vnd.github+json' };
-    if (process.env.GITHUB_TOKEN)
-        headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
-    const release = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`, { headers, signal: AbortSignal.timeout(10_000) });
-    if (!release.ok)
-        throw new DownloadError(`Release GitHub tidak dapat dibaca (HTTP ${release.status}). Untuk repo private isi GITHUB_TOKEN di server.`, 502, 'source_unavailable');
-    const body = await release.json();
-    const found = body.assets?.find((a) => a.name === decodeURIComponent(asset));
-    if (!found)
-        throw new DownloadError('File tidak ditemukan di release GitHub', 404, 'source_missing');
-    return { apiUrl: `https://api.github.com/repos/${owner}/${repo}/releases/assets/${found.id}`, headers: { ...headers, Accept: 'application/octet-stream' }, size: found.size };
+function maxDownloadsPerPurchase() {
+    const limit = Number(process.env.MAX_DOWNLOADS_PER_PURCHASE || 5);
+    if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new Error('MAX_DOWNLOADS_PER_PURCHASE must be a positive integer');
+    return limit;
+}
+async function purchasedEntitlement(productId, phone) {
+    const now = new Date().toISOString();
+    return getDb().get(`SELECT o.id AS orderId
+     FROM orders o
+     JOIN customers c ON c.id = o.customerId
+     JOIN products p ON p.id = o.productId
+     LEFT JOIN licenses l ON l.orderId = o.id AND l.productId = o.productId
+     LEFT JOIN lm_accounts a ON a.lastOrderId = o.id
+     LEFT JOIN rh_projects r ON r.lastOrderId = o.id
+     WHERE o.productId = ? AND c.phone = ? AND o.status = 'PAID'
+       AND (
+         (l.id IS NOT NULL AND l.status = 'active' AND (l.expiresAt IS NULL OR l.expiresAt > ?))
+         OR (p.slug = 'license-manager' AND a.status = 'active' AND a.expiresAt > ?)
+         OR (p.slug = 'releasehub' AND r.status = 'active' AND r.expiresAt > ?)
+       )
+     ORDER BY o.updatedAt DESC LIMIT 1`, [productId, phone, now, now, now]);
+}
+async function issueWorkerTicket(input) {
+    const baseUrl = process.env.DOWNLOAD_WORKER_URL?.replace(/\/+$/, '');
+    const secret = process.env.DOWNLOAD_SIGNING_SECRET;
+    if (secret && secret.length < 32)
+        throw new DownloadError('DOWNLOAD_SIGNING_SECRET harus minimal 32 karakter', 503, 'download_unavailable');
+    if (!baseUrl || !secret || !isR2Configured()) {
+        if (process.env.NODE_ENV === 'production')
+            throw new DownloadError('Unduhan privat belum dikonfigurasi', 503, 'download_unavailable');
+        const token = randomBytes(24).toString('base64url');
+        const ticketId = randomUUID();
+        const expiresAt = new Date(Date.now() + TICKET_TTL_MS).toISOString();
+        await getDb().run(`INSERT INTO download_tickets (id, productId, entitlementId, orderId, userId, phone, ip, fileName, objectKey, expiresAt, createdAt, usedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, [ticketId, input.productId, input.entitlementId, input.orderId, input.userId, input.phone, input.ip, input.fileName, input.objectKey, expiresAt, new Date().toISOString()]);
+        tickets.set(token, {
+            ticketId, productId: input.productId, userId: input.userId, phone: input.phone, ip: input.ip,
+            expiresAt: Date.parse(expiresAt), objectKey: input.objectKey, fileName: input.fileName,
+        });
+        return { url: `/api/downloads/t/${token}`, expiresIn: TICKET_TTL_MS / 1000 };
+    }
+    const ticketId = randomUUID();
+    const expiresAt = new Date(Date.now() + TICKET_TTL_MS).toISOString();
+    const claims = {
+        ticketId,
+        objectKey: input.objectKey,
+        fileName: input.fileName,
+        ip: input.ip,
+        exp: Math.floor(Date.parse(expiresAt) / 1000),
+    };
+    const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
+    const signature = createHmac('sha256', secret).update(payload).digest('base64url');
+    await getDb().run(`INSERT INTO download_tickets (id, productId, entitlementId, orderId, userId, phone, ip, fileName, objectKey, expiresAt, createdAt, usedAt)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`, [ticketId, input.productId, input.entitlementId, input.orderId, input.userId, input.phone, input.ip, input.fileName, input.objectKey, expiresAt, new Date().toISOString()]);
+    return { url: `${baseUrl}/${payload}.${signature}`, expiresIn: TICKET_TTL_MS / 1000 };
 }
 export const appDownloadService = {
     async get(productId) {
@@ -105,15 +143,23 @@ export const appDownloadService = {
         return this.adminView(productId);
     },
     /** Admin upload, step 1: signed URL straight into private storage (or the local direct-upload route). */
-    async prepareUpload(productId, fileName) {
+    async prepareUpload(productId, fileName, version) {
+        if (process.env.NODE_ENV === 'production' && !isR2Configured()) {
+            throw new DownloadError('R2 belum dikonfigurasi untuk upload installer', 503, 'storage_unavailable');
+        }
         const name = cleanFileName(fileName);
-        const objectPath = `${productId}/${randomUUID().slice(0, 8)}-${name}`;
+        const product = await getDb().get('SELECT slug FROM products WHERE id = ?', [productId]);
+        if (!product)
+            throw new DownloadError('Produk tidak ditemukan', 404, 'not_found');
+        const versionKey = (version || 'unversioned').replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 40);
+        const objectPath = `${product.slug}/${versionKey}/${name}`;
         const url = await privateUploadUrl(objectPath);
         return { fileName: name, objectPath, uploadUrl: url };
     },
     /** Admin upload, step 2: the object exists; point the product's download at it. */
     async completeUpload(productId, input) {
-        if (!input.objectPath.startsWith(`${productId}/`))
+        const product = await getDb().get('SELECT slug FROM products WHERE id = ?', [productId]);
+        if (!product || !input.objectPath.startsWith(`${product.slug}/`))
             throw new DownloadError('Path tidak valid', 400, 'invalid_request');
         const size = await privateObjectSize(input.objectPath);
         if (!size)
@@ -129,24 +175,9 @@ export const appDownloadService = {
         return this.adminView(productId);
     },
     async uploadDirect(productId, fileName, data, version) {
-        const prepared = await this.prepareUpload(productId, fileName);
+        const prepared = await this.prepareUpload(productId, fileName, version);
         await savePrivateFile(prepared.objectPath, data);
         return this.completeUpload(productId, { objectPath: prepared.objectPath, fileName: prepared.fileName, version });
-    },
-    /** Admin: serve the installer from a URL (e.g. GitHub Release asset). The URL is never shown to users. */
-    async setSourceUrl(productId, input) {
-        const url = input.url.trim();
-        if (!isPublicHttpsUrl(url))
-            throw new DownloadError('URL harus https publik', 400, 'invalid_url');
-        let size = null;
-        if (GITHUB_ASSET.test(url))
-            size = (await githubDownload(url)).size;
-        const fileName = cleanFileName(input.fileName || decodeURIComponent(new URL(url).pathname.split('/').pop() || ''));
-        const previous = await this.get(productId);
-        await upsert(productId, { sourceType: 'url', sourceRef: url, fileName, fileSize: size, sha256: null, ...(input.version !== undefined ? { version: input.version || null } : {}) });
-        if (previous?.sourceType === 'storage' && previous.sourceRef)
-            await deletePrivateFile(previous.sourceRef);
-        return this.adminView(productId);
     },
     async removeFile(productId) {
         const previous = await this.get(productId);
@@ -169,52 +200,84 @@ export const appDownloadService = {
         if (!who.isAdmin && row.access === 'granted' && !(await this.hasGrant(product.id, who.phone))) {
             throw new DownloadError('Akun Anda belum diberi akses ke aplikasi ini. Hubungi CS LeonXLab.', 403, 'not_granted');
         }
+        const grant = await getDb().get('SELECT id FROM app_grants WHERE productId = ? AND phone = ? AND revokedAt IS NULL ORDER BY createdAt DESC LIMIT 1', [product.id, who.phone]);
+        const purchase = await purchasedEntitlement(product.id, who.phone);
+        if (!purchase && !grant)
+            throw new DownloadError('Unduhan hanya tersedia untuk pembelian atau lisensi yang masih aktif.', 403, 'license_required');
         if (row.passwordHash && !who.isAdmin) {
             if (!password)
                 throw new DownloadError('Masukkan password instalasi', 401, 'password_required');
             if (!(await bcrypt.compare(password, row.passwordHash)))
                 throw new DownloadError('Password instalasi salah', 401, 'password_invalid');
         }
+        if (row.sourceType !== 'storage')
+            throw new DownloadError('File lama perlu dipindahkan ke R2 sebelum dapat diunduh.', 409, 'migration_required');
         sweepTickets();
-        const token = randomBytes(24).toString('base64url');
-        tickets.set(token, { productId: product.id, userId: who.userId, phone: who.phone, ip: who.ip, expiresAt: Date.now() + TICKET_TTL_MS });
-        return { url: `/api/downloads/t/${token}`, expiresIn: TICKET_TTL_MS / 1000 };
+        const entitlementId = purchase?.orderId || `grant:${grant.id}`;
+        const usage = await getDb().get('SELECT downloads FROM download_usage WHERE entitlementId = ?', [entitlementId]);
+        if (Number(usage?.downloads || 0) >= maxDownloadsPerPurchase()) {
+            throw new DownloadError('Batas unduhan untuk pembelian ini sudah tercapai.', 429, 'download_limit_reached');
+        }
+        return issueWorkerTicket({
+            productId: product.id, entitlementId, orderId: purchase?.orderId || null, userId: who.userId,
+            phone: who.phone, ip: who.ip, fileName: row.fileName || 'installer.exe', objectKey: row.sourceRef,
+        });
     },
-    /** Resolves a ticket into a stream. Valid for 60 s from the IP that requested it. */
+    /** One-time WhatsApp link; access is checked against the sender's active phone entitlement. */
+    async issueWhatsAppTicket(slug, phone, password) {
+        const phoneForms = [...new Set([phone, `0${phone.slice(2)}`, `+${phone}`])];
+        let entitlementError;
+        for (const phoneForm of phoneForms) {
+            try {
+                return await this.issueTicket(slug, { userId: null, phone: phoneForm, isAdmin: false, ip: '' }, password);
+            }
+            catch (error) {
+                if (!(error instanceof DownloadError) || !['not_granted', 'license_required'].includes(error.code))
+                    throw error;
+                entitlementError = error;
+            }
+        }
+        throw entitlementError || new DownloadError('Unduhan hanya tersedia untuk pembelian atau lisensi yang masih aktif.', 403, 'license_required');
+    },
+    /** Resolves a ticket into a stream. Normal browser tickets remain IP-bound. */
     async openTicket(token, ip) {
         sweepTickets();
         const ticket = tickets.get(token);
-        if (!ticket || ticket.ip !== ip)
+        if (!ticket || (ticket.ip && ticket.ip !== ip))
             throw new DownloadError('Link unduhan tidak berlaku. Unduh ulang dari leonxlab.app.', 410, 'ticket_invalid');
-        const row = await this.get(ticket.productId);
-        if (!row?.sourceType || !row.sourceRef)
-            throw new DownloadError('File aplikasi belum tersedia', 404, 'no_file');
-        let body;
-        let size = row.fileSize ? Number(row.fileSize) : null;
-        if (row.sourceType === 'storage') {
-            const object = await openPrivateObject(row.sourceRef);
-            if (!object)
-                throw new DownloadError('File tidak ditemukan di storage', 404, 'source_missing');
-            body = object.body;
-            size = object.size ?? size;
+        const object = await openPrivateObject(ticket.objectKey);
+        if (!object)
+            throw new DownloadError('File tidak ditemukan di storage', 404, 'source_missing');
+        await this.consumeWorkerTicket(ticket.ticketId);
+        tickets.delete(token);
+        return { body: object.body, size: object.size, fileName: ticket.fileName };
+    },
+    async issueReleaseHubTicket(input) {
+        const entitlementId = input.orderId || `releasehub:${input.projectId}`;
+        const usage = await getDb().get('SELECT downloads FROM download_usage WHERE entitlementId = ?', [entitlementId]);
+        if (Number(usage?.downloads || 0) >= maxDownloadsPerPurchase()) {
+            throw new DownloadError('Batas unduhan untuk pembelian ini sudah tercapai.', 429, 'download_limit_reached');
         }
-        else {
-            let response;
-            if (GITHUB_ASSET.test(row.sourceRef)) {
-                const asset = await githubDownload(row.sourceRef);
-                response = await fetch(asset.apiUrl, { headers: asset.headers, redirect: 'follow' });
-            }
-            else {
-                response = await fetch(row.sourceRef, { redirect: 'follow' });
-            }
-            if (!response.ok || !response.body)
-                throw new DownloadError(`Sumber file membalas HTTP ${response.status}`, 502, 'source_unavailable');
-            body = Readable.fromWeb(response.body);
-            size = Number(response.headers.get('content-length') || 0) || size;
-        }
+        return issueWorkerTicket({ ...input, entitlementId });
+    },
+    async consumeWorkerTicket(ticketId) {
         const db = getDb();
-        await db.run('UPDATE product_downloads SET downloads = downloads + 1 WHERE productId = ?', [ticket.productId]);
-        await db.run('INSERT INTO download_logs (id, productId, userId, phone, ip, createdAt) VALUES (?, ?, ?, ?, ?, ?)', [randomUUID(), ticket.productId, ticket.userId, ticket.phone, ip, new Date().toISOString()]);
-        return { body, size, fileName: row.fileName || 'installer.exe' };
+        const now = new Date().toISOString();
+        return db.tx(async (tx) => {
+            const lock = tx.dialect === 'postgres' ? ' FOR UPDATE' : '';
+            const ticket = await tx.get(`SELECT * FROM download_tickets WHERE id = ?${lock}`, [ticketId]);
+            if (!ticket || ticket.usedAt || ticket.expiresAt <= now)
+                throw new DownloadError('Tiket unduhan tidak berlaku atau sudah digunakan.', 410, 'ticket_invalid');
+            await tx.run('INSERT INTO download_usage (entitlementId, downloads) VALUES (?, 0) ON CONFLICT (entitlementId) DO NOTHING', [ticket.entitlementId]);
+            const usage = await tx.get(`SELECT downloads FROM download_usage WHERE entitlementId = ?${lock}`, [ticket.entitlementId]);
+            if (Number(usage?.downloads || 0) >= maxDownloadsPerPurchase()) {
+                throw new DownloadError('Batas unduhan untuk pembelian ini sudah tercapai.', 429, 'download_limit_reached');
+            }
+            await tx.run('UPDATE download_usage SET downloads = downloads + 1 WHERE entitlementId = ?', [ticket.entitlementId]);
+            await tx.run('UPDATE download_tickets SET usedAt = ? WHERE id = ? AND usedAt IS NULL', [now, ticketId]);
+            await tx.run('INSERT INTO download_logs (id, productId, userId, phone, ip, createdAt, orderId, entitlementId, fileName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [randomUUID(), ticket.productId, ticket.userId, ticket.phone, ticket.ip, now, ticket.orderId, ticket.entitlementId, ticket.fileName]);
+            await tx.run('UPDATE product_downloads SET downloads = downloads + 1 WHERE productId = ?', [ticket.productId]);
+            return { ok: true };
+        });
     },
 };

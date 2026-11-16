@@ -12,6 +12,50 @@ customerRoutes.get('/me/entitlements', requireUser, asyncRoute(async (req, res) 
         return res.json({ items: [], downloads: [] });
     return res.json({ items: await entitlementService.forPhone(phone), downloads: await entitlementService.downloadsFor(phone) });
 }));
+/** WhatsApp bot self-service, restricted to the in-dyno bot/admin internal secret. */
+customerRoutes.get('/internal/whatsapp/:phone', requireAdminOrInternal, asyncRoute(async (req, res) => {
+    const phone = String(req.params.phone || '').replace(/\D/g, '');
+    if (!/^62[1-9]\d{7,11}$/.test(phone))
+        return res.status(400).json({ ok: false, error: 'invalid_phone' });
+    const localPhone = `0${phone.slice(2)}`;
+    const phoneForms = [...new Set([phone, localPhone, `+${phone}`])];
+    const placeholders = phoneForms.map(() => '?').join(', ');
+    const db = getDb();
+    const orders = await db.all(`SELECT o.id, o.status, o.title, o.total, o.currency, o.createdAt, o.paidAt, p.slug AS productSlug, p.name AS productName
+     FROM orders o LEFT JOIN products p ON p.id = o.productId
+     WHERE o.waNumber IN (${placeholders}) ORDER BY o.createdAt DESC LIMIT 20`, phoneForms);
+    const itemMap = new Map();
+    const downloadMap = new Map();
+    for (const candidate of phoneForms) {
+        for (const item of await entitlementService.forPhone(candidate))
+            itemMap.set(item.id, item);
+        for (const download of await entitlementService.downloadsFor(candidate))
+            downloadMap.set(download.slug, download);
+    }
+    const items = [...itemMap.values()];
+    const ownedSlugs = new Set(items.filter((item) => item.status === 'active' && item.productSlug).map((item) => item.productSlug));
+    const downloads = [...downloadMap.values()].filter((download) => ownedSlugs.has(download.slug));
+    const [releaseHub, licenseManager, lxpay, lxotp, releaseHubVersions, lxpayTransactions, lxpayWithdrawals, lxotpOrders, lxotpTopups] = await Promise.all([
+        db.all(`SELECT projectId, name, status, expiresAt FROM rh_projects WHERE waNumber IN (${placeholders}) ORDER BY createdAt DESC LIMIT 20`, phoneForms),
+        db.all(`SELECT accountId, name, status, expiresAt FROM lm_accounts WHERE waNumber IN (${placeholders}) ORDER BY createdAt DESC LIMIT 20`, phoneForms),
+        db.all(`SELECT merchantId, name, status, balance FROM lxpay_merchants WHERE waNumber IN (${placeholders}) AND COALESCE(isPlatform, 0) = 0 ORDER BY createdAt DESC LIMIT 20`, phoneForms),
+        db.all(`SELECT accountId, name, status, balance FROM otp_accounts WHERE phone IN (${placeholders}) AND accountId != ? ORDER BY createdAt DESC LIMIT 20`, [...phoneForms, 'otp_leonxlab']),
+        db.all(`SELECT projectId, version, channel, status, publishedAt FROM rh_versions WHERE projectId IN (SELECT projectId FROM rh_projects WHERE waNumber IN (${placeholders})) ORDER BY createdAt DESC LIMIT 20`, phoneForms),
+        db.all(`SELECT reference, merchantId, status, amount, amountWithCode, createdAt FROM lxpay_transactions WHERE merchantId IN (SELECT merchantId FROM lxpay_merchants WHERE waNumber IN (${placeholders}) AND COALESCE(isPlatform, 0) = 0) ORDER BY createdAt DESC LIMIT 10`, phoneForms),
+        db.all(`SELECT reference, merchantId, status, amount, netAmount, createdAt FROM lxpay_withdrawals WHERE merchantId IN (SELECT merchantId FROM lxpay_merchants WHERE waNumber IN (${placeholders}) AND COALESCE(isPlatform, 0) = 0) ORDER BY createdAt DESC LIMIT 10`, phoneForms),
+        db.all(`SELECT reference, accountId, serviceCode, phone, status, price, createdAt FROM otp_orders WHERE accountId IN (SELECT accountId FROM otp_accounts WHERE phone IN (${placeholders}) AND accountId != 'otp_leonxlab') ORDER BY createdAt DESC LIMIT 10`, phoneForms),
+        db.all(`SELECT reference, accountId, status, amount, totalAmount, createdAt FROM otp_topups WHERE accountId IN (SELECT accountId FROM otp_accounts WHERE phone IN (${placeholders}) AND accountId != 'otp_leonxlab') ORDER BY createdAt DESC LIMIT 10`, phoneForms),
+    ]);
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+        ok: true,
+        orders,
+        items,
+        downloads,
+        consoles: { releaseHub, licenseManager, lxpay, lxotp },
+        activity: { releaseHubVersions, lxpayTransactions, lxpayWithdrawals, lxotpOrders, lxotpTopups },
+    });
+}));
 // Customer records contain names and phone numbers: admin only.
 customerRoutes.get('/', requireAdmin, asyncRoute(async (_req, res) => {
     return res.json(await getDb().all('SELECT * FROM customers ORDER BY createdAt DESC'));

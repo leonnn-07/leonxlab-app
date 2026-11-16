@@ -1,11 +1,23 @@
 import { Router } from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
 import { getDb } from '@database/connection';
-import { asyncRoute, isAdminSession, readSession } from '../middleware/auth.js';
+import { asyncRoute, isAdminSession, isInternalRequest, readSession } from '../middleware/auth.js';
 import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
+import { entitlementService } from '../services/entitlementService.js';
+import { clientIp } from '../utils/clientIp.js';
 export const downloadRoutes = Router();
 // Password guesses are limited per IP.
 const ticketLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited', message: 'Terlalu banyak percobaan. Coba lagi nanti.' } });
+function validWorkerSecret(received) {
+    const expected = process.env.DOWNLOAD_SIGNING_SECRET;
+    if (!expected || !received)
+        return false;
+    const a = Buffer.from(received);
+    const b = Buffer.from(expected);
+    return a.length === b.length && timingSafeEqual(a, b);
+}
 function fail(res, error) {
     if (error instanceof DownloadError)
         return res.status(error.status).json({ ok: false, error: error.code, message: error.message });
@@ -13,6 +25,19 @@ function fail(res, error) {
 }
 downloadRoutes.get('/', asyncRoute(async (_req, res) => {
     return res.json(await getDb().all("SELECT id, name, version, platform FROM products WHERE status = 'published' ORDER BY createdAt DESC"));
+}));
+downloadRoutes.post('/worker/consume', asyncRoute(async (req, res) => {
+    if (!validWorkerSecret(req.header('x-download-worker-secret')))
+        return res.status(403).json({ ok: false, error: 'forbidden' });
+    const ticketId = typeof req.body?.ticketId === 'string' ? req.body.ticketId : '';
+    if (!/^[0-9a-f-]{36}$/i.test(ticketId))
+        return res.status(400).json({ ok: false, error: 'invalid_ticket' });
+    try {
+        return res.json(await appDownloadService.consumeWorkerTicket(ticketId));
+    }
+    catch (error) {
+        return fail(res, error);
+    }
 }));
 /** Signed-in user (plus install password when set) → 60-second, IP-bound download link. */
 downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req, res) => {
@@ -24,8 +49,34 @@ downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req, 
             userId: session.sub,
             phone: String(session.phone || '').replace(/\D/g, ''),
             isAdmin: isAdminSession(session),
-            ip: req.ip || '',
+            ip: clientIp(req),
         }, typeof req.body?.password === 'string' ? req.body.password : undefined);
+        return res.json({ ok: true, ...ticket });
+    }
+    catch (error) {
+        return fail(res, error);
+    }
+}));
+/** Internal WhatsApp customer gets a short-lived link after an active purchase or grant is verified. */
+downloadRoutes.post('/whatsapp/ticket', asyncRoute(async (req, res) => {
+    if (!isInternalRequest(req))
+        return res.status(403).json({ ok: false, error: 'forbidden' });
+    const parsed = z.object({
+        phone: z.string().regex(/^62[1-9]\d{7,11}$/),
+        slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/),
+        password: z.string().max(200).optional(),
+    }).safeParse(req.body || {});
+    if (!parsed.success)
+        return res.status(400).json({ ok: false, error: 'invalid_request' });
+    try {
+        const phoneForms = [...new Set([parsed.data.phone, `0${parsed.data.phone.slice(2)}`, `+${parsed.data.phone}`])];
+        const items = (await Promise.all(phoneForms.map((phone) => entitlementService.forPhone(phone)))).flat();
+        if (!items.some((item) => item.productSlug === parsed.data.slug && item.status === 'active')) {
+            return res.status(403).json({ ok: false, error: 'license_required', message: 'Produk belum memiliki pembelian atau penetapan yang aktif.' });
+        }
+        const ticket = await appDownloadService.issueWhatsAppTicket(parsed.data.slug, parsed.data.phone, parsed.data.password);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Referrer-Policy', 'no-referrer');
         return res.json({ ok: true, ...ticket });
     }
     catch (error) {
@@ -34,7 +85,7 @@ downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req, 
 }));
 downloadRoutes.get('/t/:token', asyncRoute(async (req, res) => {
     try {
-        const file = await appDownloadService.openTicket(String(req.params.token), req.ip || '');
+        const file = await appDownloadService.openTicket(String(req.params.token), clientIp(req));
         res.setHeader('Content-Type', 'application/octet-stream');
         res.setHeader('Content-Disposition', `attachment; filename="${file.fileName.replace(/"/g, '')}"`);
         res.setHeader('Cache-Control', 'no-store');

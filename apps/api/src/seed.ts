@@ -31,7 +31,7 @@ export async function seedDefaultData() {
   const catalog = [
     {
       slug: 'donasix3',
-      name: 'DonasiX3',
+      name: 'Fabiola',
       description: 'Professional event donation management and live display system.',
       category: 'Event Software',
       platform: 'Windows',
@@ -80,6 +80,7 @@ export async function seedDefaultData() {
   ];
 
   const now = new Date().toISOString();
+  await db.run("UPDATE products SET name = 'Fabiola', updatedAt = ? WHERE slug = 'donasix3' AND name = 'DonasiX3'", [now]);
   for (const item of catalog) {
     const existing = await db.get('SELECT id FROM products WHERE slug = ?', [item.slug]);
     // Once a product exists, every field belongs to the admin dashboard; the seed only creates.

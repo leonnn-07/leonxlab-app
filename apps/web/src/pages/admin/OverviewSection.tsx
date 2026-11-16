@@ -30,7 +30,7 @@ export function OverviewSection({ go }: { go: (section: string) => void }) {
         <Stat label="Menunggu pembayaran" value={data?.pendingPayments ?? '…'} note="Termasuk bukti yang perlu dicek" />
         <Stat label="Pelanggan" value={data?.totalCustomers ?? '…'} />
         <Stat label="Unduhan aplikasi" value={data?.appDownloads ?? '…'} />
-        <Stat label="Lisensi aktif" value={data?.activeLicenses ?? '…'} note="DonasiX3 dan produk berlisensi" />
+        <Stat label="Lisensi aktif" value={data?.activeLicenses ?? '…'} note="Fabiola dan produk berlisensi" />
         <Stat label="Akun License Manager" value={data?.lmAccounts ?? '…'} />
         <Stat label="Project ReleaseHub" value={data?.rhProjects ?? '…'} />
         <Stat label="Total pesanan" value={data?.totalOrders ?? '…'} />

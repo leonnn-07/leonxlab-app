@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
 import { getDb } from '@database/connection';
-import { asyncRoute, isAdminSession, readSession } from '../middleware/auth.js';
+import { asyncRoute, isAdminSession, isInternalRequest, readSession } from '../middleware/auth.js';
 import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
+import { entitlementService } from '../services/entitlementService.js';
 import { clientIp } from '../utils/clientIp.js';
 
 export const downloadRoutes = Router();
@@ -50,6 +52,30 @@ downloadRoutes.post('/apps/:slug/ticket', ticketLimiter, asyncRoute(async (req: 
       isAdmin: isAdminSession(session),
       ip: clientIp(req),
     }, typeof req.body?.password === 'string' ? req.body.password : undefined);
+    return res.json({ ok: true, ...ticket });
+  } catch (error) {
+    return fail(res, error);
+  }
+}));
+
+/** Internal WhatsApp customer gets a short-lived link after an active purchase or grant is verified. */
+downloadRoutes.post('/whatsapp/ticket', asyncRoute(async (req, res) => {
+  if (!isInternalRequest(req)) return res.status(403).json({ ok: false, error: 'forbidden' });
+  const parsed = z.object({
+    phone: z.string().regex(/^62[1-9]\d{7,11}$/),
+    slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/),
+    password: z.string().max(200).optional(),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_request' });
+  try {
+    const phoneForms = [...new Set([parsed.data.phone, `0${parsed.data.phone.slice(2)}`, `+${parsed.data.phone}`])];
+    const items = (await Promise.all(phoneForms.map((phone) => entitlementService.forPhone(phone)))).flat();
+    if (!items.some((item) => item.productSlug === parsed.data.slug && item.status === 'active')) {
+      return res.status(403).json({ ok: false, error: 'license_required', message: 'Produk belum memiliki pembelian atau penetapan yang aktif.' });
+    }
+    const ticket = await appDownloadService.issueWhatsAppTicket(parsed.data.slug, parsed.data.phone, parsed.data.password);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     return res.json({ ok: true, ...ticket });
   } catch (error) {
     return fail(res, error);

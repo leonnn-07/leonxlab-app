@@ -66,6 +66,9 @@ Set Heroku Config Vars berikut (jangan menaruh service-role key di frontend atau
 - `INTERNAL_API_SECRET` — secret internal yang sama untuk proses API dan bot.
 - `BOT_API_BASE` — URL internal bot, biasanya sudah diatur `server.js`.
 - `WA_SESSION_NAME` — opsional, nama namespace sesi; default `owner`.
+- `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` — akses backend ke bucket Cloudflare R2.
+- `R2_PUBLIC_URL` — domain publik R2 yang dipakai untuk URL media WhatsApp.
+- `R2_ENDPOINT` — opsional, endpoint S3-compatible khusus.
 
 Di production, bot akan gagal start jika kredensial Supabase tidak disetel; ia tidak akan
 diam-diam kembali ke filesystem ephemeral Heroku. Sesi yang sebelumnya hanya ada di file
@@ -78,3 +81,14 @@ curl -H "x-api-key: $API_KEY" https://leonxlab.app/api/ping-owner
 ```
 
 Query string `?api_key=...` juga didukung jika scheduler tidak dapat mengatur header.
+
+## Menu pelanggan dan upload media
+
+Pelanggan dapat mengirim `menu` di chat pribadi untuk melihat pesanan, lisensi/akses,
+unduhan yang dimiliki, serta ringkasan akun ReleaseHub, License Manager, LxPay, dan LxOTP.
+Perintah singkatnya: `pesanan`, `lisensi`, `unduh [slug] [password]`, dan
+`konsol [releasehub|license-manager|lxpay|lxotp]`. Link unduhan berlaku singkat dan sekali pakai.
+
+Media masuk disimpan di Cloudflare R2 pada `wa-media/YYYY-MM/`. Gambar diubah ke JPEG
+maksimal 1080 px (quality 75), voice note menjadi OGG, dan video di atas 15 MiB dilewati.
+Bucket publik harus dilayani oleh custom domain yang diatur pada `R2_PUBLIC_URL`.
