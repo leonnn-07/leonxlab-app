@@ -15,6 +15,7 @@ const NOTE_LABEL: Record<Note['type'], string> = { added: 'Baru', changed: 'Diub
 
 const size = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const date = (iso: string | null) => (iso ? new Date(iso).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) : '–');
+const sameNotes = (actual: unknown, expected: Note[]) => JSON.stringify(actual) === JSON.stringify(expected);
 
 function readKey() {
   try { return sessionStorage.getItem(KEY_STORAGE) || ''; } catch { return ''; }
@@ -173,7 +174,17 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
           <div className="flex flex-wrap gap-2 border-t border-[color:var(--line)] pt-4">
             {v.status === 'draft' && <button type="button" className="btn-outline" onClick={() => void act('Tersimpan.', () => call('', { method: 'PATCH', body: JSON.stringify({ notes: notes.filter((n) => n.text.trim()), silentArgs, mandatory }) }))}>Simpan</button>}
             {v.status === 'draft' && <button type="button" className="btn-primary" disabled={!v.file} onClick={() => void act('Dipublikasikan.', async () => {
-              await call('/publish', { method: 'POST', body: JSON.stringify({ notes: notes.filter((n) => n.text.trim()), silentArgs, mandatory }) });
+              const releaseNotes = notes.map((note) => ({ ...note, text: note.text.trim() })).filter((note) => note.text);
+              if (!releaseNotes.length) throw new Error('Tambahkan minimal satu catatan perubahan sebelum publikasi.');
+
+              const saved = await call('', { method: 'PATCH', body: JSON.stringify({ notes: releaseNotes, silentArgs, mandatory }) });
+              if (!sameNotes(saved.version?.notes, releaseNotes)) throw new Error('Catatan perubahan belum tersimpan. Versi belum dipublikasikan.');
+
+              const published = await call('/publish', { method: 'POST', body: JSON.stringify({}) });
+              if (!sameNotes(published.version?.notes, releaseNotes)) {
+                onChanged();
+                throw new Error('Versi terbit, tetapi catatan perubahan tidak cocok. Periksa respons API sebelum mencoba lagi.');
+              }
             })}>Publikasikan</button>}
             {v.status === 'published' && <button type="button" className="btn-outline" onClick={() => void act('Dikembalikan ke draft.', () => call('/unpublish', { method: 'POST' }))}>Batalkan publikasi</button>}
             <button type="button" className="btn-ghost ml-auto text-[#a4262c]" onClick={() => { if (window.confirm(`Hapus versi ${v.version} beserta file-nya?`)) void act('Dihapus.', () => call('', { method: 'DELETE' })); }}>Hapus versi</button>
