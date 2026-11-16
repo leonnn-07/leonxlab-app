@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import httpProxy from 'http-proxy';
+import { CONNECTION_REPLACED_EXIT_CODE } from './apps/bot/src/reconnectPolicy.js';
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const publicPort = Number(process.env.PORT || 5000);
@@ -24,6 +25,10 @@ function startChild(name, command, args, env) {
   children.push({ name, child });
   child.on('exit', (code, signal) => {
     console.error(`[heroku] ${name} child exited: ${command} code=${code} signal=${signal}`);
+    if (name === 'bot' && code === CONNECTION_REPLACED_EXIT_CODE) {
+      console.error('[heroku] bot stopped after WhatsApp connection replacement; manual intervention required');
+      return;
+    }
     if (!shuttingDown) {
       setTimeout(() => startChild(name, command, args, env), 2000).unref();
     }

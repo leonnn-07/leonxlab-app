@@ -11,6 +11,7 @@ import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
 import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
+import { CONNECTION_REPLACED_EXIT_CODE, disconnectAction, reconnectDelay } from './reconnectPolicy.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -53,6 +54,7 @@ let connectionState = 'starting';
 let lastConnectionError = null;
 let socketGeneration = 0;
 let reconnectTimer = null;
+let reconnectAttempt = 0;
 let leaseRenewTimer = null;
 let resetInProgress = false;
 let authStoreReady = false;
@@ -509,18 +511,22 @@ async function handleMessage(message) {
 
 // ── connection ───────────────────────────────────────────────────────────────
 
-function scheduleReconnect(generation) {
+function scheduleReconnect(generation, immediateDelay) {
   if (generation !== socketGeneration || reconnectTimer || shuttingDown || !leaseHeld) return;
+  const delay = immediateDelay === undefined ? reconnectDelay(reconnectAttempt++) : immediateDelay;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (generation !== socketGeneration) return;
     connect().catch((error) => console.error('[bot] reconnect failed:', error.message));
-  }, 2000);
+  }, delay);
 }
 
 async function connect() {
   if (shuttingDown || !leaseHeld) return;
   const generation = ++socketGeneration;
+  const previousSock = sock;
+  sock = undefined;
+  previousSock?.end(new Error('Replacing previous WhatsApp socket'));
   connectionState = 'connecting';
   let authState;
   try {
@@ -554,6 +560,9 @@ async function connect() {
       qrcodeTerminal.generate(qr, { small: true });
     }
     if (connection === 'open') {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      reconnectAttempt = 0;
       ready = true;
       latestQr = '';
       connectedAt = new Date().toISOString();
@@ -567,11 +576,32 @@ async function connect() {
       connectionState = 'closed';
       lastConnectionError = lastDisconnect?.error?.message || null;
       const code = lastDisconnect?.error?.output?.statusCode;
-      if (code === DisconnectReason.loggedOut) {
-        // Session revoked from the phone: wipe it and start over with a fresh QR (tickets are kept).
-        authKv.clearAuth()
-          .then(() => scheduleReconnect(generation))
-          .catch((error) => console.error('[bot] cannot clear session:', error.message));
+      const action = disconnectAction(code, DisconnectReason);
+      if (sock === currentSock) sock = undefined;
+      if (action === 'stop') {
+        console.error('[bot] WhatsApp connection was replaced; automatic reconnect is disabled');
+        void shutdown('connection-replaced', { exitCode: CONNECTION_REPLACED_EXIT_CODE });
+        return;
+      }
+      if (action === 'manual-pairing') {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        socketGeneration += 1;
+        connectionState = 'pairing-required';
+        void (async () => {
+          try {
+            await authKv.flushWrites();
+            await authKv.clearAuth();
+            console.error('[bot] WhatsApp logged out; auth cleared, manual pairing is required');
+          } catch (error) {
+            connectionState = 'pairing-required-error';
+            console.error('[bot] logged-out auth clear failed; manual pairing is required', { errorName: error?.name || 'Error' });
+          }
+        })();
+        return;
+      }
+      if (action === 'immediate') {
+        scheduleReconnect(generation, 0);
         return;
       }
       scheduleReconnect(generation);
