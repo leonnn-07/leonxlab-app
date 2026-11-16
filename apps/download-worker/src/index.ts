@@ -26,7 +26,7 @@ async function verifyToken(token: string, secret: string): Promise<DownloadClaim
     const valid = await crypto.subtle.verify('HMAC', key, decodeBase64Url(signature), new TextEncoder().encode(payload));
     if (!valid) return null;
     const claims = JSON.parse(new TextDecoder().decode(decodeBase64Url(payload))) as DownloadClaims;
-    if (!claims.ticketId || !claims.objectKey || !claims.fileName || !claims.ip || !Number.isInteger(claims.exp)) return null;
+    if (!claims.ticketId || !claims.objectKey || !claims.fileName || typeof claims.ip !== 'string' || !Number.isInteger(claims.exp)) return null;
     return claims;
   } catch {
     return null;
@@ -44,7 +44,7 @@ export default {
     const token = new URL(request.url).pathname.split('/').filter(Boolean).pop() || '';
     const claims = await verifyToken(token, env.DOWNLOAD_SIGNING_SECRET);
     if (!claims || claims.exp <= Math.floor(Date.now() / 1000)) return new Response('Download link expired', { status: 410 });
-    if (request.headers.get('cf-connecting-ip') !== claims.ip) return new Response('Download link is bound to another IP', { status: 410 });
+    if (claims.ip && request.headers.get('cf-connecting-ip') !== claims.ip) return new Response('Download link is bound to another IP', { status: 410 });
 
     const object = await env.PRIVATE_RELEASES.get(claims.objectKey);
     if (!object) return new Response('File not found', { status: 404 });

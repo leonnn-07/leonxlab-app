@@ -79,7 +79,7 @@ export function normalizeProduct(raw: any): Product {
 
 /**
  * Store sections: free downloadable apps ("Aplikasi", label Available), paid licensed software
- * such as DonasiX3 ("Lisensi"), and subscription services for developers.
+ * such as Fabiola ("Lisensi"), and subscription services for developers.
  */
 export type StoreGroup = 'app' | 'license' | 'developer';
 export function storeGroup(product: Pick<Product, 'price' | 'category' | 'platform' | 'slug'>): StoreGroup {
@@ -239,7 +239,7 @@ export function SiteFooter() {
   const columns: { title: string; links: { href: string; label: string; external?: boolean }[] }[] = [
     { title: 'Produk', links: [
       { href: '/store?kategori=aplikasi', label: 'Aplikasi' },
-      { href: '/store?kategori=lisensi', label: 'Lisensi (DonasiX3)' },
+      { href: '/store?kategori=lisensi', label: 'Lisensi Fabiola' },
       { href: '/store?kategori=developer', label: 'Layanan developer' },
       { href: '/store', label: 'Semua produk' },
     ] },
@@ -255,7 +255,7 @@ export function SiteFooter() {
       { href: '/orders', label: 'Lacak pesanan' },
       { href: '/account', label: 'Akun & lisensi' },
       { href: `https://wa.me/${csWhatsapp}`, label: `WhatsApp CS ${localPhone(csWhatsapp)}`, external: true },
-      { href: '/input', label: 'DonasiX3 Input App' },
+      { href: '/input', label: 'Fabiola Input App' },
     ] },
   ];
   return (

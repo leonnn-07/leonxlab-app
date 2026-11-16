@@ -9,6 +9,7 @@ import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSign
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
 import { TICKETS_KEY, createAuthKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
+import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -43,6 +44,10 @@ let connectedAt = null;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
+const uploadIncomingMedia = createIncomingMediaToR2({
+  downloadMediaMessage,
+  reuploadRequest: (...args) => sock.updateMediaMessage(...args),
+});
 
 function messageCacheKey(key) {
   if (!key?.id) return '';
@@ -273,7 +278,7 @@ async function handleOwnerMessage(message, content) {
  */
 async function forwardCustomerMessage(message, content) {
   if (!ownerJid) return;
-  const kind = content.imageMessage ? 'image' : content.videoMessage ? 'video' : textOf(content).trim() ? 'text' : null;
+  const kind = content.imageMessage ? 'image' : content.videoMessage ? 'video' : content.audioMessage ? 'audio' : textOf(content).trim() ? 'text' : null;
   if (!kind) return;
   const jid = message.key.remoteJid;
   const phone = phoneJidOf(message);
@@ -288,22 +293,183 @@ async function forwardCustomerMessage(message, content) {
     return;
   }
   try {
-    const buffer = await downloadMediaMessage({ ...message, message: content }, 'buffer', {}, { reuploadRequest: sock.updateMediaMessage });
-    const originalCaption = (kind === 'image' ? content.imageMessage.caption : content.videoMessage.caption) || '';
+    const uploaded = await uploadIncomingMedia({ ...message, message: content }, kind);
+    if (uploaded.status === 'skipped') {
+      const sent = await sendMessage(ownerJid, { text: `📩 #${id} dari ${from} mengirim video lebih dari 15 MB. Upload R2 dilewati.` });
+      if (sent?.key?.id) forwardedKeys.set(sent.key.id, id);
+      saveTickets();
+      return;
+    }
+    const originalCaption = kind === 'image' ? content.imageMessage.caption || '' : kind === 'video' ? content.videoMessage.caption || '' : '';
     const caption = [
       `📩 #${id} dari ${from}`,
       originalCaption ? `“${originalCaption}”` : '',
+      `Media: ${uploaded.url}`,
       `Balas: #${id} pesan Anda (atau reply pesan ini)`,
     ].filter(Boolean).join('\n');
     const payload = kind === 'image'
-      ? { image: buffer, caption }
-      : { video: buffer, caption, mimetype: content.videoMessage.mimetype || 'video/mp4' };
+      ? { image: uploaded.buffer, caption, mimetype: 'image/jpeg' }
+      : kind === 'video'
+        ? { video: uploaded.buffer, caption, mimetype: 'video/mp4' }
+        : { text: caption };
     const sent = await sendMessage(ownerJid, payload);
     if (sent?.key?.id) forwardedKeys.set(sent.key.id, id);
     saveTickets();
   } catch (error) {
     console.error('[bot] forward failed:', error.message);
     await sendMessage(ownerJid, { text: `📩 #${id} dari ${from} mengirim ${kind === 'image' ? 'gambar' : 'video'}, tetapi gagal diteruskan (${error.message}).` }).catch(() => undefined);
+  }
+}
+
+function formatCurrency(value, currency = 'IDR') {
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency, maximumFractionDigits: 0 }).format(Number(value || 0));
+}
+
+function publicProductName(slug, name) {
+  return slug === 'donasix3' ? 'Fabiola' : name || slug || 'Produk';
+}
+
+function customerMenu() {
+  return [
+    'Menu mandiri LeonXLab',
+    '• pesanan — cek riwayat/status pesanan',
+    '• lisensi — lihat lisensi dan akun aktif',
+    '• unduh [slug] [password] — minta link unduhan produk yang dimiliki',
+    '• konsol [releasehub|license-manager|lxpay|lxotp] — lihat akun layanan',
+    '• bantuan — tampilkan menu ini',
+  ].join('\n');
+}
+
+function normalizedWhatsappPhone(message) {
+  const candidate = phoneJidOf(message);
+  const digits = String(candidate || '').replace(/\D/g, '');
+  if (!digits) return '';
+  return digits.startsWith('0') ? `62${digits.slice(1)}` : digits.startsWith('8') ? `62${digits}` : digits;
+}
+
+async function customerSummary(phone) {
+  return apiRequest(`/api/customers/internal/whatsapp/${encodeURIComponent(phone)}`);
+}
+
+function serviceConsoleMessage(data, service) {
+  const consoles = data.consoles || {};
+  const activity = data.activity || {};
+  const links = {
+    releasehub: { name: 'ReleaseHub', href: `${siteUrl}/console/releasehub`, rows: consoles.releaseHub || [], key: 'projectId' },
+    'license-manager': { name: 'License Manager', href: `${siteUrl}/docs/license-manager`, rows: consoles.licenseManager || [], key: 'accountId' },
+    lxpay: { name: 'LxPay', href: `${siteUrl}/lxpay`, rows: consoles.lxpay || [], key: 'merchantId' },
+    lxotp: { name: 'LxOTP', href: `${siteUrl}/console/otp`, rows: consoles.lxotp || [], key: 'accountId' },
+  };
+  const selected = service ? [links[service]].filter(Boolean) : Object.values(links);
+  if (!selected.length) return 'Layanan tidak dikenal. Pilih releasehub, license-manager, lxpay, atau lxotp.';
+  const lines = ['Konsol layanan Anda'];
+  for (const entry of selected) {
+    lines.push('', `${entry.name} · ${entry.href}`);
+    if (!entry.rows.length) {
+      lines.push('Belum ada akun aktif untuk nomor WhatsApp ini.');
+      continue;
+    }
+    for (const row of entry.rows.slice(0, 5)) {
+      const status = row.status || 'unknown';
+      const expiresAt = row.expiresAt ? ` · berlaku s.d. ${new Date(row.expiresAt).toLocaleDateString('id-ID')}` : '';
+      const balance = row.balance !== undefined ? ` · saldo ${formatCurrency(row.balance)}` : '';
+      lines.push(`• ${row.name || entry.name}: ${row[entry.key]} · ${status}${expiresAt}${balance}`);
+    }
+    if (entry.name === 'ReleaseHub') {
+      const projectIds = new Set(entry.rows.map((row) => row.projectId));
+      const versions = (activity.releaseHubVersions || []).filter((row) => projectIds.has(row.projectId)).slice(0, 5);
+      if (versions.length) lines.push('Versi: ' + versions.map((row) => `${row.version} (${row.channel}/${row.status})`).join(', '));
+    }
+    if (entry.name === 'LxPay') {
+      const transactions = activity.lxpayTransactions || [];
+      if (transactions.length) lines.push('Transaksi: ' + transactions.slice(0, 5).map((row) => `${String(row.reference).slice(0, 12)} ${row.status} ${formatCurrency(row.amount)}`).join(' · '));
+      const withdrawals = activity.lxpayWithdrawals || [];
+      if (withdrawals.length) lines.push('Penarikan: ' + withdrawals.slice(0, 3).map((row) => `${String(row.reference).slice(0, 12)} ${row.status} ${formatCurrency(row.amount)}`).join(' · '));
+    }
+    if (entry.name === 'LxOTP') {
+      const orders = activity.lxotpOrders || [];
+      if (orders.length) lines.push('Order OTP: ' + orders.slice(0, 5).map((row) => `${String(row.reference).slice(0, 12)} ${row.serviceCode} ${row.status} ${formatCurrency(row.price)}`).join(' · '));
+      const topups = activity.lxotpTopups || [];
+      if (topups.length) lines.push('Top up: ' + topups.slice(0, 3).map((row) => `${String(row.reference).slice(0, 12)} ${row.status} ${formatCurrency(row.amount)}`).join(' · '));
+    }
+  }
+  return lines.join('\n');
+}
+
+async function handleCustomerCommand(message, content) {
+  const raw = textOf(content).trim();
+  const text = raw.replace(/^[/!]/, '').trim();
+  const [commandRaw = '', ...args] = text.split(/\s+/);
+  const command = commandRaw.toLowerCase();
+  const aliases = new Map([
+    ['menu', 'menu'], ['bantuan', 'menu'], ['help', 'menu'], ['0', 'menu'],
+    ['pesanan', 'orders'], ['order', 'orders'], ['orders', 'orders'], ['1', 'orders'],
+    ['lisensi', 'licenses'], ['license', 'licenses'], ['licenses', 'licenses'], ['2', 'licenses'],
+    ['unduh', 'download'], ['download', 'download'], ['3', 'download'],
+    ['konsol', 'console'], ['console', 'console'], ['4', 'console'],
+    ['releasehub', 'releasehub'], ['license-manager', 'license-manager'], ['lxpay', 'lxpay'], ['lxotp', 'lxotp'],
+    ['fabiola', 'fabiola'],
+  ]);
+  const action = aliases.get(command);
+  if (!action) return false;
+  const jid = message.key.remoteJid;
+  if (action === 'menu') {
+    await sendMessage(jid, { text: customerMenu() });
+    return true;
+  }
+  const phone = normalizedWhatsappPhone(message);
+  if (!/^62[1-9]\d{7,11}$/.test(phone)) {
+    await sendMessage(jid, { text: 'Nomor WhatsApp tidak terbaca. Gunakan chat pribadi dari nomor yang dipakai saat membeli atau menerima produk.' });
+    return true;
+  }
+  try {
+    const data = await customerSummary(phone);
+    if (action === 'orders') {
+      const orders = data.orders || [];
+      const lines = ['Riwayat pesanan Anda'];
+      if (!orders.length) lines.push('Belum ada pesanan untuk nomor WhatsApp ini.');
+      for (const order of orders.slice(0, 10)) {
+        const status = order.status === 'PAID' ? 'Lunas' : order.status === 'WAITING_PAYMENT' ? 'Menunggu pembayaran' : order.status === 'PAYMENT_SUBMITTED' ? 'Menunggu verifikasi' : order.status;
+        lines.push(`• ${publicProductName(order.productSlug, order.productName)} · ${status} · ${formatCurrency(order.total, order.currency)} · ${String(order.id).slice(0, 8)}`);
+      }
+      await sendMessage(jid, { text: lines.join('\n') });
+      return true;
+    }
+    if (action === 'licenses' || action === 'fabiola') {
+      const items = (data.items || []).filter((item) => action !== 'fabiola' || item.productSlug === 'donasix3');
+      const lines = [action === 'fabiola' ? 'Lisensi Fabiola Anda' : 'Lisensi dan akses Anda'];
+      if (!items.length) lines.push('Belum ada lisensi atau akses yang ditetapkan untuk nomor WhatsApp ini.');
+      for (const item of items.slice(0, 12)) {
+        const expires = item.expiresAt ? ` · sampai ${new Date(item.expiresAt).toLocaleDateString('id-ID')}` : '';
+        lines.push(`• ${publicProductName(item.productSlug, item.productName)} · ${item.status} · ${item.identifier}${expires}`);
+      }
+      await sendMessage(jid, { text: lines.join('\n') });
+      return true;
+    }
+    if (action === 'download') {
+      const slugRaw = String(args[0] || '').toLowerCase();
+      const slug = ['fabiola', 'donasi', 'donasix3'].includes(slugRaw) ? 'donasix3' : slugRaw;
+      if (!slug) {
+        const downloads = data.downloads || [];
+        await sendMessage(jid, { text: downloads.length
+          ? `Produk yang dapat diunduh:\n${downloads.map((item) => `• ${publicProductName(item.slug, item.name)} — ketik: unduh ${item.slug}`).join('\n')}`
+          : 'Belum ada produk unduhan yang terkait dengan lisensi aktif Anda.' });
+        return true;
+      }
+      const ticket = await apiRequest('/api/downloads/whatsapp/ticket', {
+        method: 'POST',
+        body: JSON.stringify({ phone, slug, password: args.slice(1).join(' ') || undefined }),
+      });
+      const url = /^https?:\/\//i.test(ticket.url) ? ticket.url : `${siteUrl}${ticket.url}`;
+      await sendMessage(jid, { text: `Link unduhan ${publicProductName(slug, slug)} (sekali pakai, berlaku ${ticket.expiresIn || 60} detik):\n${url}` });
+      return true;
+    }
+    const service = action === 'console' ? String(args[0] || '').toLowerCase() : action;
+    await sendMessage(jid, { text: serviceConsoleMessage(data, service) });
+    return true;
+  } catch (error) {
+    await sendMessage(jid, { text: `❌ Tidak dapat memproses permintaan: ${error.message}` });
+    return true;
   }
 }
 
@@ -314,6 +480,7 @@ async function handleMessage(message) {
   const content = unwrap(message);
   if (content.protocolMessage || content.reactionMessage || content.senderKeyDistributionMessage && Object.keys(content).length === 1) return;
   if (isOwner(message)) return handleOwnerMessage(message, content);
+  if (await handleCustomerCommand(message, content)) return;
   console.log(`[bot] customer message (${Object.keys(content)[0] || 'unknown'}) from ${jid}`);
   return forwardCustomerMessage(message, content);
 }
@@ -414,7 +581,7 @@ app.post('/bot/notify-license', requireInternal, async (req, res) => {
   } else if (kind === 'releasehub') {
     lines = ['✅ ReleaseHub aktif', `Project ID: *${compactCode}*`, `Aktif hingga: ${expiry}`, '', `API key & detail: ${orderUrl}`, 'Dokumentasi: https://leonxlab.app/docs/releasehub'];
   } else {
-    lines = [`✅ Pembayaran ${productName || 'DonasiX3'} diterima`, `Acara: ${customerName || '-'}`, '', 'Kode lisensi Anda:', `*${compactCode}*`, `Berlaku hingga: ${expiry}`, '', `Detail pesanan: ${orderUrl}`];
+    lines = [`✅ Pembayaran ${productName || 'Fabiola'} diterima`, `Acara: ${customerName || '-'}`, '', 'Kode lisensi Anda:', `*${compactCode}*`, `Berlaku hingga: ${expiry}`, '', `Detail pesanan: ${orderUrl}`];
   }
   const results = {};
   try {

@@ -29,6 +29,9 @@ authRoutes.post('/request-otp', otpLimiter, async (req, res) => {
     }
     const result = await authService.requestOtp(parsed.data);
     if (!result.ok) {
+        if (result.status === 429 && result.retryAfterSeconds) {
+            res.set('Retry-After', String(result.retryAfterSeconds));
+        }
         return res.status(result.status ?? 400).json(result);
     }
     return res.json(result);

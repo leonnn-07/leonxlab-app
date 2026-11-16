@@ -9,6 +9,7 @@ process.env.LOCAL_PUBLIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'grant-pub-
 process.env.LOCAL_PRIVATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'grant-priv-'));
 
 const { createApp } = await import('../index.js');
+const { getDb } = await import('@database/connection');
 const { runMigrations } = await import('@database/migrations');
 const { seedDefaultData } = await import('../seed.js');
 const { config } = await import('../config.js');
@@ -74,10 +75,18 @@ describe('admin assignment, user licenses and protected app downloads', () => {
     expect(Date.parse(rh[0].expiresAt) - Date.now()).toBeGreaterThan(360 * 86_400_000);
 
     const budi = await api('/api/customers/me/entitlements', { headers: user });
-    expect(budi.body.items).toEqual([expect.objectContaining({ kind: 'license', productName: 'DonasiX3', title: 'Jamuan Kasih' })]);
+    expect(budi.body.items).toEqual([expect.objectContaining({ kind: 'license', productName: 'Fabiola', title: 'Jamuan Kasih' })]);
+
+    expect((await api('/api/customers/internal/whatsapp/6281211112222')).status).toBe(401);
+    const botSummary = await api('/api/customers/internal/whatsapp/6281211112222', {
+      headers: { 'X-Internal-Secret': 'internal-test-secret' },
+    });
+    expect(botSummary.status).toBe(200);
+    expect(botSummary.body.items).toEqual([expect.objectContaining({ productName: 'Fabiola', title: 'Jamuan Kasih' })]);
+    expect(botSummary.body.consoles).toEqual(expect.objectContaining({ releaseHub: [], licenseManager: [], lxpay: [], lxotp: [] }));
 
     const licenses = await api('/api/licenses', { headers: admin });
-    expect(licenses.body.find((l: any) => l.title === 'Jamuan Kasih')).toMatchObject({ productName: 'DonasiX3', customerPhone: '6281211112222' });
+    expect(licenses.body.find((l: any) => l.title === 'Jamuan Kasih')).toMatchObject({ productName: 'Fabiola', customerPhone: '6281211112222' });
 
     const all = await api('/api/admin/entitlements', { headers: admin });
     expect(all.body.length).toBeGreaterThanOrEqual(3);
@@ -108,6 +117,19 @@ describe('admin assignment, user licenses and protected app downloads', () => {
     await api('/api/admin/grants', { method: 'POST', headers: admin, json: { phone: '081211112222', productId } });
     expect((await ticket()).body.error).toBe('password_required');
     expect((await ticket('salah')).body.error).toBe('password_invalid');
+    await getDb().run('UPDATE app_grants SET phone = ? WHERE productId = ? AND phone = ?', ['081211112222', productId, '6281211112222']);
+    expect((await api('/api/downloads/whatsapp/ticket', {
+      method: 'POST', json: { phone: '6281211112222', slug: product.slug },
+    })).status).toBe(403);
+    const botTicket = await api('/api/downloads/whatsapp/ticket', {
+      method: 'POST',
+      headers: { 'X-Internal-Secret': 'internal-test-secret' },
+      json: { phone: '6281211112222', slug: product.slug, password: 'rahasia' },
+    });
+    expect(botTicket.status).toBe(200);
+    expect(botTicket.body).toMatchObject({ ok: true, expiresIn: 60 });
+    expect(botTicket.body.url).toMatch(/^\/api\/downloads\/t\/[\w-]{32}$/);
+    await getDb().run('UPDATE app_grants SET phone = ? WHERE productId = ? AND phone = ?', ['6281211112222', productId, '081211112222']);
     const previousLimit = process.env.MAX_DOWNLOADS_PER_PURCHASE;
     process.env.MAX_DOWNLOADS_PER_PURCHASE = '1';
     const ok = await ticket('rahasia');

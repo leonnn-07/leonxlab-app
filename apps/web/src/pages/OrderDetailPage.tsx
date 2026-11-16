@@ -172,7 +172,7 @@ export function OrderDetailPage() {
 
         {paid && slug === 'donasix3' && order.licenseCode && (
           <Panel title="Pembayaran berhasil, lisensi aktif" tone="success">
-            <p className="text-[13px] text-[color:var(--ink-2)]">Buka DonasiX3 lalu masukkan kode di bawah. Kode juga dikirim ke WhatsApp Anda.</p>
+            <p className="text-[13px] text-[color:var(--ink-2)]">Buka Fabiola lalu masukkan kode di bawah. Kode juga dikirim ke WhatsApp Anda.</p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded border border-[color:var(--line)] bg-[#f9f9f9] px-4 py-3">
               <span className="font-mono text-xl font-semibold tracking-[0.1em]">{order.licenseCode}</span>
               <CopyButton value={order.licenseCode} label="Salin kode" />

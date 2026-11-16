@@ -835,6 +835,21 @@ const MIGRATIONS: Migration[] = [
       ]) await db.exec(ddl(db, sql));
     },
   },
+  {
+    id: 12,
+    name: 'auth-otp-resend-cooldown',
+    async up(db) {
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS auth_otp_cooldowns (
+          phone TEXT PRIMARY KEY,
+          sendCount INTEGER NOT NULL DEFAULT 0,
+          lastSentAt TEXT,
+          pendingAt TEXT,
+          pendingToken TEXT
+        );
+      `));
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

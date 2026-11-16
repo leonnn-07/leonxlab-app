@@ -22,7 +22,7 @@ type DownloadRow = {
   sourceType: 'storage' | 'url' | null; sourceRef: string | null; passwordHash: string | null; access: 'login' | 'granted'; downloads: number; updatedAt: string;
 };
 
-export type Requester = { userId: string; phone: string; isAdmin: boolean; ip: string };
+export type Requester = { userId: string | null; phone: string; isAdmin: boolean; ip: string };
 
 const TICKET_TTL_MS = 60_000;
 const tickets = new Map<string, {
@@ -250,11 +250,26 @@ export const appDownloadService = {
     });
   },
 
-  /** Resolves a ticket into a stream. Valid for 60 s from the IP that requested it. */
+  /** One-time WhatsApp link; access is checked against the sender's active phone entitlement. */
+  async issueWhatsAppTicket(slug: string, phone: string, password?: string) {
+    const phoneForms = [...new Set([phone, `0${phone.slice(2)}`, `+${phone}`])];
+    let entitlementError: DownloadError | undefined;
+    for (const phoneForm of phoneForms) {
+      try {
+        return await this.issueTicket(slug, { userId: null, phone: phoneForm, isAdmin: false, ip: '' }, password);
+      } catch (error) {
+        if (!(error instanceof DownloadError) || !['not_granted', 'license_required'].includes(error.code)) throw error;
+        entitlementError = error;
+      }
+    }
+    throw entitlementError || new DownloadError('Unduhan hanya tersedia untuk pembelian atau lisensi yang masih aktif.', 403, 'license_required');
+  },
+
+  /** Resolves a ticket into a stream. Normal browser tickets remain IP-bound. */
   async openTicket(token: string, ip: string) {
     sweepTickets();
     const ticket = tickets.get(token);
-    if (!ticket || ticket.ip !== ip) throw new DownloadError('Link unduhan tidak berlaku. Unduh ulang dari leonxlab.app.', 410, 'ticket_invalid');
+    if (!ticket || (ticket.ip && ticket.ip !== ip)) throw new DownloadError('Link unduhan tidak berlaku. Unduh ulang dari leonxlab.app.', 410, 'ticket_invalid');
     const object = await openPrivateObject(ticket.objectKey);
     if (!object) throw new DownloadError('File tidak ditemukan di storage', 404, 'source_missing');
     await this.consumeWorkerTicket(ticket.ticketId);
