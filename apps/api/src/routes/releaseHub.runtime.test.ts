@@ -67,7 +67,7 @@ describe('ReleaseHub production JavaScript runtime', () => {
 
     const saved = await api('/v1/project/versions/2.1.0', { method: 'PATCH', body: JSON.stringify({ notes }) });
     expect(saved.body.version.notes).toEqual(notes);
-    const published = await api('/v1/project/versions/2.1.0/publish', { method: 'POST', body: '{}' });
+    const published = await api('/v1/project/versions/2.1.0/publish', { method: 'POST', body: JSON.stringify({ notes }) });
     expect(published.status).toBe(200);
     expect(published.body.version.notes).toEqual(notes);
 

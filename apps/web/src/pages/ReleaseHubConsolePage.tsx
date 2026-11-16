@@ -180,7 +180,10 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
               const saved = await call('', { method: 'PATCH', body: JSON.stringify({ notes: releaseNotes, silentArgs, mandatory }) });
               if (!sameNotes(saved.version?.notes, releaseNotes)) throw new Error('Catatan perubahan belum tersimpan. Versi belum dipublikasikan.');
 
-              const published = await call('/publish', { method: 'POST', body: JSON.stringify({}) });
+              const published = await call('/publish', {
+                method: 'POST',
+                body: JSON.stringify({ notes: releaseNotes, silentArgs, mandatory }),
+              });
               if (!sameNotes(published.version?.notes, releaseNotes)) {
                 onChanged();
                 throw new Error('Versi terbit, tetapi catatan perubahan tidak cocok. Periksa respons API sebelum mencoba lagi.');
