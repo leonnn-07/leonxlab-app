@@ -99,6 +99,17 @@ describe('ReleaseHub', () => {
     });
     expect(created.status).toBe(201);
     expect((await api('/api/rh/v1/project/versions', { method: 'POST', headers: auth, json: { version: '1.1.0' } })).status).toBe(409);
+    const savedNotes = [
+      { type: 'added', text: 'Impor data pelanggan' },
+      { type: 'fixed', text: 'Gagal saat ekspor laporan' },
+    ];
+    const saved = await api('/api/rh/v1/project/versions/1.1.0', {
+      method: 'PATCH', headers: auth,
+      json: { notes: savedNotes, mandatory: true, silentArgs: '/S' },
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body.version.notes).toEqual(savedNotes);
+    expect((await api('/api/rh/v1/project')).body.versions.find((version: { version: string }) => version.version === '1.1.0').notes).toEqual(savedNotes);
 
     // Publishing without a file is refused; only installer file types are accepted.
     expect((await api('/api/rh/v1/project/versions/1.1.0/publish', { method: 'POST', headers: auth })).status).toBe(409);
@@ -118,7 +129,7 @@ describe('ReleaseHub', () => {
 
     const check = await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.0.0`);
     expect(check.body).toMatchObject({ ok: true, updateAvailable: true, mandatory: true, latest: { version: '1.1.0' } });
-    expect(check.body.changes[0].notes).toEqual([{ type: 'added', text: 'Ekspor PDF' }, { type: 'fixed', text: 'Crash saat cetak' }]);
+    expect(check.body.changes[0].notes).toEqual(savedNotes);
     expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.1.0`)).body.updateAvailable).toBe(false);
 
     const download = await realFetch(`${base}${new URL(check.body.latest.file.url).pathname}`);

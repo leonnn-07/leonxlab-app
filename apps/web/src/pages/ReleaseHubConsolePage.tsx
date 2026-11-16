@@ -310,7 +310,7 @@ export function ReleaseHubConsolePage() {
             {message && <p className="border-b border-[color:var(--line)] bg-[#f9f9f9] px-5 py-2 text-[13px]">{message}</p>}
             {versions.length === 0
               ? <p className="p-5 text-[13px] text-[color:var(--ink-2)]">Belum ada versi. Buat versi pertama, unggah installer, lalu publikasikan.</p>
-              : <ul>{versions.map((v) => <VersionRow key={`${v.version}-${v.status}-${v.file?.sha256 ?? ''}`} v={v} apiKey={apiKey} onChanged={() => void load()} />)}</ul>}
+              : <ul>{versions.map((v) => <VersionRow key={v.version} v={v} apiKey={apiKey} onChanged={() => void load()} />)}</ul>}
           </section>
 
           <div className="space-y-4">
