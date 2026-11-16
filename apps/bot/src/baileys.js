@@ -41,6 +41,12 @@ let sock;
 let latestQr = '';
 let ready = false;
 let connectedAt = null;
+let connectionState = 'starting';
+let lastConnectionError = null;
+let socketGeneration = 0;
+let reconnectTimer = null;
+let resetInProgress = false;
+let authStoreReady = false;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
@@ -487,44 +493,77 @@ async function handleMessage(message) {
 
 // ── connection ───────────────────────────────────────────────────────────────
 
+function scheduleReconnect(generation) {
+  if (generation !== socketGeneration || reconnectTimer) return;
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    if (generation !== socketGeneration) return;
+    connect().catch((error) => console.error('[bot] reconnect failed:', error.message));
+  }, 2000);
+}
+
 async function connect() {
-  const authState = authKv.kind === 'supabase'
-    ? await useSupabaseAuthState(authKv.client, authKv.sessionId)
-    : await useKvAuthState(authKv);
+  const generation = ++socketGeneration;
+  connectionState = 'connecting';
+  let authState;
+  try {
+    authState = authKv.kind === 'supabase'
+      ? await useSupabaseAuthState(authKv.client, authKv.sessionId)
+      : await useKvAuthState(authKv);
+  } catch (error) {
+    if (generation === socketGeneration) {
+      connectionState = 'session-error';
+      lastConnectionError = error.message;
+    }
+    throw error;
+  }
+  if (generation !== socketGeneration) return;
   const { state, saveCreds } = authState;
-  sock = makeWASocket({
+  const currentSock = makeWASocket({
     auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
     getMessage: async (key) => messageCache.get(messageCacheKey(key)) || outgoingMessages.get(key),
     msgRetryCounterCache,
     printQRInTerminal: false,
     browser: ['LeonXLab', 'Chrome', '1.0.0'],
   });
-  sock.ev.on('creds.update', () => saveCreds().catch((error) => console.error('[bot] cannot persist creds:', error.message)));
-  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+  sock = currentSock;
+  currentSock.ev.on('creds.update', () => {
+    if (generation === socketGeneration) saveCreds().catch((error) => console.error('[bot] cannot persist creds:', error.message));
+  });
+  currentSock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (generation !== socketGeneration) return;
     if (qr) {
       latestQr = qr;
+      connectionState = 'qr';
+      lastConnectionError = null;
       qrcodeTerminal.generate(qr, { small: true });
     }
     if (connection === 'open') {
       ready = true;
       latestQr = '';
       connectedAt = new Date().toISOString();
+      connectionState = 'open';
+      lastConnectionError = null;
       console.log('[bot] WhatsApp connected');
     }
     if (connection === 'close') {
       ready = false;
+      latestQr = '';
+      connectionState = 'closed';
+      lastConnectionError = lastDisconnect?.error?.message || null;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
         // Session revoked from the phone: wipe it and start over with a fresh QR (tickets are kept).
         authKv.clearAuth()
-          .catch((error) => console.error('[bot] cannot clear session:', error.message))
-          .finally(() => setTimeout(() => connect().catch((error) => console.error('[bot] reconnect failed', error)), 2000));
+          .then(() => scheduleReconnect(generation))
+          .catch((error) => console.error('[bot] cannot clear session:', error.message));
         return;
       }
-      setTimeout(() => connect().catch((error) => console.error('[bot] reconnect failed', error)), 2000);
+      scheduleReconnect(generation);
     }
   });
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  currentSock.ev.on('messages.upsert', async ({ messages, type }) => {
+    if (generation !== socketGeneration) return;
     for (const message of messages) {
       cacheMessage(message);
       if (message.key.fromMe) outgoingMessages.save(message.key, message.message);
@@ -540,12 +579,54 @@ async function connect() {
   });
 }
 
+async function regenerateQr() {
+  if (!authStoreReady) throw Object.assign(new Error('Penyimpanan sesi WhatsApp belum siap.'), { status: 503 });
+  if (ready) throw Object.assign(new Error('WhatsApp sudah terhubung.'), { status: 409 });
+  if (resetInProgress) throw Object.assign(new Error('Permintaan QR baru sedang diproses.'), { status: 409 });
+
+  resetInProgress = true;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const previousSock = sock;
+  socketGeneration += 1;
+  sock = undefined;
+  ready = false;
+  latestQr = '';
+  connectedAt = null;
+  connectionState = 'resetting';
+  lastConnectionError = null;
+
+  try {
+    previousSock?.end(new Error('WhatsApp pairing reset requested'));
+    await authKv.clearAuth();
+    await connect();
+  } catch (error) {
+    connectionState = 'reset-failed';
+    lastConnectionError = error.message;
+    throw error;
+  } finally {
+    resetInProgress = false;
+  }
+}
+
 // ── HTTP ─────────────────────────────────────────────────────────────────────
 
 app.get('/bot/health', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
-app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys', connectedAt, pairing: Boolean(latestQr) }));
+app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys', connectedAt, pairing: Boolean(latestQr), connectionState }));
 
-app.get('/bot/qr', requireInternal, (_req, res) => res.json({ ok: true, ready, qr: latestQr || null, connectedAt }));
+app.get('/bot/qr', requireInternal, (_req, res) => res.json({ ok: true, ready, qr: latestQr || null, connectedAt, connectionState, lastConnectionError }));
+app.post('/bot/qr/regenerate', requireInternal, async (_req, res) => {
+  try {
+    await regenerateQr();
+    return res.status(202).json({ ok: true, regenerating: true });
+  } catch (error) {
+    const status = Number(error.status) || 500;
+    console.error('[bot] cannot regenerate WhatsApp QR:', error.message);
+    return res.status(status).json({ ok: false, message: error.message || 'Gagal membuat QR baru.' });
+  }
+});
 app.get('/bot/qr.png', requireInternal, async (_req, res) => {
   if (!latestQr) return res.status(204).send();
   try {
@@ -642,9 +723,12 @@ app.listen(port, () => {
 async function start(attempt = 1) {
   try {
     await authKv.init();
+    authStoreReady = true;
     await loadTickets();
     await connect();
   } catch (error) {
+    connectionState = 'startup-error';
+    lastConnectionError = error.message;
     const delay = Math.min(60_000, 2000 * attempt);
     console.error(`[bot] startup failed (attempt ${attempt}), retrying in ${delay / 1000}s:`, error.message);
     setTimeout(() => start(attempt + 1), delay);

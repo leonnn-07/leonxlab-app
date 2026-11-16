@@ -74,6 +74,9 @@ Di production, bot akan gagal start jika kredensial Supabase tidak disetel; ia t
 diam-diam kembali ke filesystem ephemeral Heroku. Sesi yang sebelumnya hanya ada di file
 lokal mungkin perlu dipasangkan ulang dengan QR.
 
+Jika halaman setup tetap menunggu QR, tombol **Buat QR baru** akan menghapus sesi tersimpan
+dan memulai pairing ulang. Perangkat WhatsApp perlu ditautkan kembali setelah tindakan ini.
+
 Endpoint ping dapat dipanggil tiap 5–6 hari menggunakan header (disarankan):
 
 ```bash

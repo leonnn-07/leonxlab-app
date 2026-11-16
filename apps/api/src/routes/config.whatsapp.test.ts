@@ -29,10 +29,12 @@ afterAll(async () => {
 
 describe('WhatsApp setup endpoint production JavaScript runtime', () => {
   it('supports authenticated GET polling without exposing the pairing QR publicly', async () => {
-    const botFetch = vi.fn(async () => new Response(JSON.stringify({ ready: false, qr: null }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    }));
+    const botFetch = vi.fn(async (input: RequestInfo | URL) => new Response(
+      JSON.stringify(String(input).endsWith('/regenerate')
+        ? { ok: true, regenerating: true }
+        : { ready: false, qr: null, connectionState: 'connecting' }),
+      { status: String(input).endsWith('/regenerate') ? 202 : 200, headers: { 'Content-Type': 'application/json' } },
+    ));
     vi.stubGlobal('fetch', botFetch);
 
     const denied = await nativeFetch(`${base}/api/config/whatsapp-setup`);
@@ -51,6 +53,26 @@ describe('WhatsApp setup endpoint production JavaScript runtime', () => {
     expect(botFetch).toHaveBeenCalledWith(
       'http://bot.example.invalid/bot/qr',
       expect.objectContaining({ headers: { 'X-Internal-Secret': 'test-internal-secret' } }),
+    );
+
+    const deniedReset = await nativeFetch(`${base}/api/config/whatsapp-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'regenerate' }),
+    });
+    expect(deniedReset.status).toBe(401);
+    expect(botFetch).toHaveBeenCalledTimes(31);
+
+    const reset = await nativeFetch(`${base}/api/config/whatsapp-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: 'test-setup-key', action: 'regenerate' }),
+    });
+    expect(reset.status).toBe(202);
+    expect(await reset.json()).toMatchObject({ ok: true, regenerating: true, image: null });
+    expect(botFetch).toHaveBeenLastCalledWith(
+      'http://bot.example.invalid/bot/qr/regenerate',
+      expect.objectContaining({ method: 'POST', headers: { 'X-Internal-Secret': 'test-internal-secret' } }),
     );
   });
 });
