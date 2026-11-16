@@ -32,7 +32,7 @@ describe('WhatsApp safe logging', () => {
     const diagnostic = vi.fn();
     const base = {
       level: 'warn',
-      child: vi.fn(function child() { return this; }),
+      child: vi.fn(),
       isLevelEnabled: vi.fn(() => true),
       trace: vi.fn(),
       debug: vi.fn(),
@@ -41,6 +41,7 @@ describe('WhatsApp safe logging', () => {
       error: vi.fn(),
       fatal: vi.fn(),
     };
+    base.child.mockImplementation(() => base);
     const logger = createSafeBaileysLogger(base, diagnostic);
 
     logger.error({ key: { remoteJid: 'contact@lid', id: 'msg-1' }, err: new Error('Bad MAC') }, 'failed to decrypt message');
