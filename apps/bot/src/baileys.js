@@ -582,8 +582,13 @@ async function connect() {
     browser: ['LeonXLab', 'Chrome', '1.0.0'],
   });
   sock = currentSock;
-  currentSock.ev.on('creds.update', () => {
-    if (generation === socketGeneration) saveCreds().catch((error) => console.error('[bot] cannot persist creds:', error.message));
+  currentSock.ev.on('creds.update', async () => {
+    if (generation !== socketGeneration) return;
+    try {
+      await saveCreds();
+    } catch (error) {
+      console.error('[bot] cannot persist creds', { errorName: error?.name || 'Error' });
+    }
   });
   currentSock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
     if (generation !== socketGeneration) return;
