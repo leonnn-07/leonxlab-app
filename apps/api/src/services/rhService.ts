@@ -32,7 +32,7 @@ export type RhProject = {
 };
 
 type RhVersion = {
-  id: string; projectId: string; version: string; channel: string; notes: string; mandatory: number; status: string;
+  id: string; projectId: string; version: string; channel: string; notes: string | ChangeNote[]; mandatory: number; status: string;
   fileName: string | null; filePath: string | null; fileUrl: string | null; fileSize: number | null; sha256: string | null;
   silentArgs: string | null; publishedAt: string | null; createdAt: string; updatedAt: string;
 };
@@ -77,8 +77,13 @@ function projectActive(project: RhProject) {
   return project.status === 'active' && Date.parse(project.expiresAt) > Date.now();
 }
 
-function parseNotes(raw: string): ChangeNote[] {
-  try { const value = JSON.parse(raw || '[]'); return Array.isArray(value) ? value : []; } catch { return []; }
+export function parseNotes(raw: unknown): ChangeNote[] {
+  let value: unknown;
+  if (Array.isArray(raw)) value = raw;
+  else if (typeof raw === 'string') {
+    try { value = JSON.parse(raw || '[]'); } catch { return []; }
+  } else return [];
+  return Array.isArray(value) ? value as ChangeNote[] : [];
 }
 
 function publicVersion(row: RhVersion) {
@@ -263,7 +268,7 @@ export const rhService = {
   async updateVersion(project: RhProject, version: string, patch: VersionPatch & { channel?: string }) {
     const row = await this.requireVersion(project, version);
     const next = {
-      notes: patch.notes ? JSON.stringify(patch.notes) : row.notes,
+      notes: patch.notes === undefined ? JSON.stringify(parseNotes(row.notes)) : JSON.stringify(patch.notes),
       mandatory: patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0,
       silentArgs: patch.silentArgs ?? row.silentArgs,
       channel: patch.channel ?? row.channel,
@@ -359,7 +364,9 @@ export const rhService = {
       row = await this.requireVersion(project, version);
     }
     const now = new Date().toISOString();
-    const notes = patch.notes === undefined ? row.notes : JSON.stringify(patch.notes);
+    const releaseNotes = patch.notes === undefined ? parseNotes(row.notes) : patch.notes;
+    if (!releaseNotes.length) throw new RhError('Tambahkan minimal satu catatan perubahan sebelum publikasi.', 400, 'notes_required');
+    const notes = JSON.stringify(releaseNotes);
     const mandatory = patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0;
     const silentArgs = patch.silentArgs ?? row.silentArgs ?? '';
     await getDb().run(

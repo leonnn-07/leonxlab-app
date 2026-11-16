@@ -172,6 +172,9 @@ describe('ReleaseHub', () => {
 
     const linked = await link('1.3.0', { url: 'https://github.com/acme/kasir/releases/download/v1.3.0/KasirPro-Setup-1.3.0.exe' });
     expect(linked.body.version.file).toMatchObject({ source: 'r2', size: 73400320, sha256: 'ab'.repeat(32), name: 'KasirPro-Setup-1.3.0.exe' });
+    await api('/api/rh/v1/project/versions/1.3.0', {
+      method: 'PATCH', headers: auth, json: { notes: [{ type: 'changed', text: 'Perbaikan stabilitas.' }] },
+    });
     await api('/api/rh/v1/project/versions/1.3.0/publish', { method: 'POST', headers: auth });
     const check = await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.2.0`);
     expect(check.body.latest.file.url).toBe(`${config.appUrl}/api/rh/v1/projects/${rh.projectId}/versions/1.3.0/download`);

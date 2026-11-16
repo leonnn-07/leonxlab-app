@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { timingSafeEqual } from 'node:crypto';
 import { config } from '../config.js';
@@ -11,7 +11,8 @@ configRoutes.get('/', (_req, res) => {
   return res.json({ csWhatsapp: config.csWhatsapp });
 });
 
-const setupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false, message: { ok: false, message: 'Terlalu banyak percobaan.' } });
+// The setup page polls every 4 seconds, so allow a full QR-waiting window.
+const setupLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false, message: { ok: false, message: 'Terlalu banyak percobaan.' } });
 
 function keyMatches(candidate: unknown) {
   if (!config.botSetupKey || typeof candidate !== 'string') return false;
@@ -20,16 +21,11 @@ function keyMatches(candidate: unknown) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/**
- * WhatsApp pairing for /whatsapp-setup. Allowed with an admin session OR the BOT_SETUP_KEY, because
- * admin login itself needs WhatsApp OTP (the very thing being paired).
- */
-configRoutes.post('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) => {
-  if (!isAdminSession(readSession(req)) && !keyMatches(req.body?.key)) return res.status(401).json({ ok: false, message: 'Kunci setup salah' });
+async function respondWithSetupStatus(res: Response) {
   try {
     const response = await fetch(`${config.botBaseUrl}/bot/qr`, { headers: { 'X-Internal-Secret': config.internalApiSecret }, signal: AbortSignal.timeout(5000) });
     if (response.status === 403) {
-      // The bot is up but rejected the shared secret: INTERNAL_API_SECRET differs between API and bot (or is empty).
+      // The bot is up but rejected the shared secret, so check INTERNAL_API_SECRET on both dynos.
       console.error(`[whatsapp-setup] bot at ${config.botBaseUrl} rejected X-Internal-Secret (HTTP 403); internal secret configured: ${Boolean(config.internalApiSecret)}`);
       return res.status(503).json({ ok: false, message: 'Bot WhatsApp menolak autentikasi internal (INTERNAL_API_SECRET tidak cocok). Periksa log Heroku.' });
     }
@@ -44,4 +40,20 @@ configRoutes.post('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) =
     console.error(`[whatsapp-setup] cannot reach bot at ${config.botBaseUrl}: ${cause} ${(error as Error)?.message || ''}`.trim());
     return res.status(503).json({ ok: false, message: 'Layanan WhatsApp (bot) tidak merespons. Periksa log Heroku.' });
   }
+}
+
+configRoutes.get('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) => {
+  if (!isAdminSession(readSession(req)) && !keyMatches(req.get('x-bot-setup-key'))) {
+    return res.status(401).json({ ok: false, message: 'Admin login atau kunci setup diperlukan.' });
+  }
+  return respondWithSetupStatus(res);
+}));
+
+/**
+ * WhatsApp pairing for /whatsapp-setup. Allowed with an admin session OR the BOT_SETUP_KEY, because
+ * admin login itself needs WhatsApp OTP (the very thing being paired).
+ */
+configRoutes.post('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) => {
+  if (!isAdminSession(readSession(req)) && !keyMatches(req.body?.key)) return res.status(401).json({ ok: false, message: 'Kunci setup salah' });
+  return respondWithSetupStatus(res);
 }));

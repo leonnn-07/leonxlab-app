@@ -7,6 +7,8 @@ const { getDb } = await import('@database/connection');
 const { runMigrations } = await import('@database/migrations');
 // @ts-expect-error Vitest query keeps this production JavaScript module unredirected.
 const { releaseHubRoutes } = await import('./releaseHub.js?runtime');
+// @ts-expect-error Vitest query keeps this production JavaScript module unredirected.
+const { parseNotes } = await import('../services/rhService.js?runtime');
 let server: ReturnType<ReturnType<typeof express>['listen']>;
 let base = '';
 
@@ -51,9 +53,21 @@ async function api(path: string, init: RequestInit = {}) {
 }
 
 describe('ReleaseHub production JavaScript runtime', () => {
-  it('persists publish notes and returns them from updater latest after republishing', async () => {
+  it('normalizes database-decoded JSON notes', () => {
+    const notes = [{ type: 'fixed', text: 'Catatan dari database JSON' }];
+    expect(parseNotes(notes)).toEqual(notes);
+    expect(parseNotes(JSON.stringify(notes))).toEqual(notes);
+  });
+
+  it('saves draft notes before publishing and returns them from updater latest after republishing', async () => {
     const notes = [{ type: 'fixed', text: 'Catatan dari aplikasi web' }];
-    const published = await api('/v1/project/versions/2.1.0/publish', { method: 'POST', body: JSON.stringify({ notes }) });
+    const emptyPublish = await api('/v1/project/versions/2.1.0/publish', { method: 'POST', body: '{}' });
+    expect(emptyPublish.status).toBe(400);
+    expect(emptyPublish.body.error).toBe('notes_required');
+
+    const saved = await api('/v1/project/versions/2.1.0', { method: 'PATCH', body: JSON.stringify({ notes }) });
+    expect(saved.body.version.notes).toEqual(notes);
+    const published = await api('/v1/project/versions/2.1.0/publish', { method: 'POST', body: '{}' });
     expect(published.status).toBe(200);
     expect(published.body.version.notes).toEqual(notes);
 

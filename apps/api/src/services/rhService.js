@@ -69,14 +69,21 @@ export function compareVersions(a, b) {
 function projectActive(project) {
     return project.status === 'active' && Date.parse(project.expiresAt) > Date.now();
 }
-function parseNotes(raw) {
-    try {
-        const value = JSON.parse(raw || '[]');
-        return Array.isArray(value) ? value : [];
+export function parseNotes(raw) {
+    let value;
+    if (Array.isArray(raw))
+        value = raw;
+    else if (typeof raw === 'string') {
+        try {
+            value = JSON.parse(raw || '[]');
+        }
+        catch {
+            return [];
+        }
     }
-    catch {
+    else
         return [];
-    }
+    return Array.isArray(value) ? value : [];
 }
 function publicVersion(row) {
     return {
@@ -255,7 +262,7 @@ export const rhService = {
     async updateVersion(project, version, patch) {
         const row = await this.requireVersion(project, version);
         const next = {
-            notes: patch.notes ? JSON.stringify(patch.notes) : row.notes,
+            notes: patch.notes === undefined ? JSON.stringify(parseNotes(row.notes)) : JSON.stringify(patch.notes),
             mandatory: patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0,
             silentArgs: patch.silentArgs ?? row.silentArgs,
             channel: patch.channel ?? row.channel,
@@ -357,7 +364,10 @@ export const rhService = {
             row = await this.requireVersion(project, version);
         }
         const now = new Date().toISOString();
-        const notes = patch.notes === undefined ? row.notes : JSON.stringify(patch.notes);
+        const releaseNotes = patch.notes === undefined ? parseNotes(row.notes) : patch.notes;
+        if (!releaseNotes.length)
+            throw new RhError('Tambahkan minimal satu catatan perubahan sebelum publikasi.', 400, 'notes_required');
+        const notes = JSON.stringify(releaseNotes);
         const mandatory = patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0;
         const silentArgs = patch.silentArgs ?? row.silentArgs ?? '';
         await getDb().run("UPDATE rh_versions SET notes = ?, mandatory = ?, silentArgs = ?, status = 'published', publishedAt = COALESCE(publishedAt, ?), updatedAt = ? WHERE id = ?", [notes, mandatory, silentArgs, now, now, row.id]);
