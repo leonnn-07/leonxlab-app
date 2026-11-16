@@ -1,7 +1,7 @@
 import express from 'express';
 import dotenv from 'dotenv';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
@@ -10,6 +10,7 @@ import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js'
 import { TICKETS_KEY, createAuthKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
+import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
 
 /**
  * LeonXLab WhatsApp service (Baileys), running on the customer-service number.
@@ -36,6 +37,13 @@ const ownerLid = String(process.env.OWNER_LID || '').trim();
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
 // Session + tickets: Supabase in production so pairing survives restarts, else authDir.
 const authKv = createAuthKv(process.env, authDir);
+const sessionLease = authKv.kind === 'supabase'
+  ? createSupabaseSessionLease({
+    client: authKv.client,
+    sessionId: authKv.sessionId,
+    lockedBy: `${process.env.DYNO || 'local'}:${randomUUID()}`,
+  })
+  : createLocalSessionLease();
 
 let sock;
 let latestQr = '';
@@ -45,8 +53,13 @@ let connectionState = 'starting';
 let lastConnectionError = null;
 let socketGeneration = 0;
 let reconnectTimer = null;
+let leaseRenewTimer = null;
 let resetInProgress = false;
 let authStoreReady = false;
+let leaseHeld = false;
+let shuttingDown = false;
+let shutdownPromise = null;
+let httpServer;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
@@ -66,6 +79,9 @@ function cacheMessage(message) {
 }
 
 async function sendMessage(jid, content, options) {
+  if (!leaseHeld || shuttingDown) {
+    throw Object.assign(new Error('WhatsApp session lease is not active.'), { status: 503 });
+  }
   const sent = await sock.sendMessage(jid, content, options);
   cacheMessage(sent);
   try {
@@ -494,7 +510,7 @@ async function handleMessage(message) {
 // ── connection ───────────────────────────────────────────────────────────────
 
 function scheduleReconnect(generation) {
-  if (generation !== socketGeneration || reconnectTimer) return;
+  if (generation !== socketGeneration || reconnectTimer || shuttingDown || !leaseHeld) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (generation !== socketGeneration) return;
@@ -503,6 +519,7 @@ function scheduleReconnect(generation) {
 }
 
 async function connect() {
+  if (shuttingDown || !leaseHeld) return;
   const generation = ++socketGeneration;
   connectionState = 'connecting';
   let authState;
@@ -517,7 +534,7 @@ async function connect() {
     }
     throw error;
   }
-  if (generation !== socketGeneration) return;
+  if (generation !== socketGeneration || shuttingDown || !leaseHeld) return;
   const { state, saveCreds } = authState;
   const currentSock = makeWASocket({
     auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
@@ -581,6 +598,7 @@ async function connect() {
 
 async function regenerateQr() {
   if (!authStoreReady) throw Object.assign(new Error('Penyimpanan sesi WhatsApp belum siap.'), { status: 503 });
+  if (!leaseHeld || shuttingDown) throw Object.assign(new Error('WhatsApp session lease tidak aktif.'), { status: 503 });
   if (ready) throw Object.assign(new Error('WhatsApp sudah terhubung.'), { status: 409 });
   if (resetInProgress) throw Object.assign(new Error('Permintaan QR baru sedang diproses.'), { status: 409 });
 
@@ -714,10 +732,106 @@ app.post('/api/send-otp', requireInternal, async (req, res) => {
   }
 });
 
-app.listen(port, () => {
+httpServer = app.listen(port, () => {
   console.log(`Baileys bot service listening on http://localhost:${port} (session store: ${authKv.kind})`);
   start();
 });
+
+function wait(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function acquireLeaseBeforeConnecting() {
+  let waitingLogged = false;
+  while (!shuttingDown) {
+    try {
+      if (await sessionLease.acquireOrRenew()) {
+        leaseHeld = true;
+        connectionState = 'lease-held';
+        console.info('[bot] WhatsApp session lease acquired');
+        return true;
+      }
+      if (!waitingLogged) {
+        console.info('[bot] another process holds the WhatsApp session lease; waiting');
+        waitingLogged = true;
+      }
+      connectionState = 'waiting-for-lease';
+    } catch (error) {
+      console.error('[bot] session lease acquisition failed', { errorName: error?.name || 'Error' });
+      connectionState = 'lease-error';
+    }
+    await wait(3000);
+  }
+  return false;
+}
+
+function scheduleLeaseRenewal() {
+  clearTimeout(leaseRenewTimer);
+  if (shuttingDown || !leaseHeld) return;
+  leaseRenewTimer = setTimeout(async () => {
+    leaseRenewTimer = null;
+    if (shuttingDown || !leaseHeld) return;
+    try {
+      if (!await sessionLease.acquireOrRenew()) {
+        throw new Error('lease ownership was lost');
+      }
+      scheduleLeaseRenewal();
+    } catch (error) {
+      console.error('[bot] session lease renewal failed; stopping WhatsApp sends', { errorName: error?.name || 'Error' });
+      leaseHeld = false;
+      ready = false;
+      connectionState = 'lease-lost';
+      await shutdown('lease-lost', { exitCode: 1 });
+    }
+  }, 10_000);
+  leaseRenewTimer.unref?.();
+}
+
+async function shutdown(signal, { exitCode = 0 } = {}) {
+  if (shutdownPromise) return shutdownPromise;
+  shuttingDown = true;
+  ready = false;
+  connectionState = 'stopping';
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  clearTimeout(leaseRenewTimer);
+  leaseRenewTimer = null;
+  const deadline = setTimeout(() => {
+    console.error('[bot] graceful shutdown exceeded 20 seconds');
+    process.exit(1);
+  }, 20_000);
+
+  shutdownPromise = (async () => {
+    console.info(`[bot] ${signal}; closing WhatsApp and flushing session writes`);
+    if (httpServer?.listening) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+    const previousSock = sock;
+    sock = undefined;
+    socketGeneration += 1;
+    previousSock?.end(new Error(`WhatsApp bot stopping: ${signal}`));
+    try {
+      await ticketSave;
+      await authKv.flushWrites?.();
+    } catch (error) {
+      console.error('[bot] session write flush failed', { errorName: error?.name || 'Error' });
+      exitCode = 1;
+    }
+    try {
+      await sessionLease.release();
+      leaseHeld = false;
+    } catch (error) {
+      console.error('[bot] session lease release failed', { errorName: error?.name || 'Error' });
+      exitCode = 1;
+    }
+    clearTimeout(deadline);
+    process.exit(exitCode);
+  })();
+  return shutdownPromise;
+}
+
+process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+process.on('SIGINT', () => { void shutdown('SIGINT'); });
 
 /** Opens the session store and connects; retried so a database hiccup at boot does not leave the bot offline. */
 async function start(attempt = 1) {
@@ -725,6 +839,11 @@ async function start(attempt = 1) {
     await authKv.init();
     authStoreReady = true;
     await loadTickets();
+    if (!leaseHeld) {
+      const acquired = await acquireLeaseBeforeConnecting();
+      if (!acquired) return;
+      scheduleLeaseRenewal();
+    }
     await connect();
   } catch (error) {
     connectionState = 'startup-error';
