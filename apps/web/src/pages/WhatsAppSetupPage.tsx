@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { SiteLayout } from '../components/site';
 
-type Setup = { ready: boolean; connectedAt: string | null; image: string | null };
+type Setup = {
+  ready: boolean;
+  connectedAt: string | null;
+  image: string | null;
+  connectionState?: string | null;
+  connectionError?: string | null;
+};
 const KEY_STORAGE = 'leonxlab_bot_setup_key';
 
 /** Owner page for pairing the WhatsApp bot: shows the pairing QR as an image until WhatsApp is linked. */
@@ -10,6 +16,7 @@ export function WhatsAppSetupPage() {
   const [keyInput, setKeyInput] = useState('');
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState('');
+  const [regenerating, setRegenerating] = useState(false);
 
   const poll = useCallback(async () => {
     const response = await fetch('/api/config/whatsapp-setup', {
@@ -48,6 +55,27 @@ export function WhatsAppSetupPage() {
     setKey(keyInput.trim());
   }
 
+  async function regenerateQr() {
+    if (!window.confirm('Buat QR baru dengan menghapus sesi WhatsApp tersimpan? Jika perangkat masih terhubung, sesi ini akan perlu dipasangkan ulang.')) return;
+    setRegenerating(true);
+    try {
+      const response = await fetch('/api/config/whatsapp-setup', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, action: 'regenerate' }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.message || 'Bot gagal membuat QR baru');
+      setSetup(body);
+      setError('');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Server tidak dapat dihubungi');
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
   return (
     <SiteLayout>
       <div className="container-page max-w-lg py-12">
@@ -84,7 +112,15 @@ export function WhatsAppSetupPage() {
                   </ol>
                 </>
               ) : (
-                <p className="text-[13px] text-[color:var(--ink-2)]">Menunggu QR dari bot… Jika lama, periksa log server.</p>
+                <div>
+                  <p className="text-[13px] text-[color:var(--ink-2)]">
+                    Menunggu QR dari bot{setup.connectionState ? ` (status: ${setup.connectionState})` : ''}…
+                  </p>
+                  {setup.connectionError && <p className="mt-2 text-xs text-[#a4262c]">{setup.connectionError}</p>}
+                  <button type="button" className="btn-outline mt-3 w-full" onClick={() => void regenerateQr()} disabled={regenerating}>
+                    {regenerating ? 'Meminta QR baru…' : 'Buat QR baru'}
+                  </button>
+                </div>
               )}
               {error && <p className="mt-3 text-[13px] text-[#a4262c]">{error}</p>}
             </div>

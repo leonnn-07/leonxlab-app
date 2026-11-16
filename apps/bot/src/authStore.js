@@ -106,6 +106,14 @@ export function createSupabaseKv(supabase, sessionId = 'owner') {
         .eq('session_id', sessionId)
         .neq('id', idFor(TICKETS_KEY));
       assertNoSupabaseError(error, `clear ${SESSION_TABLE}`);
+
+      const { error: legacyError } = await supabase
+        .from(LEGACY_TABLE)
+        .delete()
+        .like('key', `${prefix}%`);
+      if (legacyError && legacyError.code !== 'PGRST205' && legacyError.code !== '42P01') {
+        assertNoSupabaseError(legacyError, `clear legacy ${LEGACY_TABLE}`);
+      }
     },
   };
   return kv;

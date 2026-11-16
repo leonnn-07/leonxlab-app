@@ -38,6 +38,17 @@ function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
         if (initialLegacyRows.length === 0) {
           return { data: null, error: { code: 'PGRST205', message: 'table not found' } };
         }
+        if (operation === 'delete') {
+          for (const [key, row] of legacyRows) {
+            const matches = filters.every((filter) => {
+              if (filter.kind === 'like') return row[filter.column as keyof LegacyRow].startsWith(String(filter.value).replace(/%$/, ''));
+              if (filter.kind === 'eq') return row[filter.column as keyof LegacyRow] === filter.value;
+              return true;
+            });
+            if (matches) legacyRows.delete(key);
+          }
+          return { data: null, error: null };
+        }
         const found = [...legacyRows.values()].filter((row) => filters.every((filter) => {
           if (filter.kind === 'like') return row[filter.column as keyof LegacyRow].startsWith(String(filter.value).replace(/%$/, ''));
           if (filter.kind === 'eq') return row[filter.column as keyof LegacyRow] === filter.value;
@@ -58,6 +69,7 @@ function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
             if (filter.kind === 'eq') return row[filter.column as keyof SessionRow] === filter.value;
             if (filter.kind === 'in') return (filter.value as unknown[]).includes(row[filter.column as keyof SessionRow]);
             if (filter.kind === 'neq') return row[filter.column as keyof SessionRow] !== filter.value;
+            if (filter.kind === 'like') return String(row[filter.column as keyof SessionRow]).startsWith(String(filter.value).replace(/%$/, ''));
             return true;
           });
           if (matches) rows.delete(id);
@@ -77,7 +89,7 @@ function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
     return builder;
   }
 
-  return { from, rows, calls };
+  return { from, rows, legacyRows, calls };
 }
 
 const tempDirs: string[] = [];
@@ -110,7 +122,10 @@ describe('Supabase WhatsApp auth store', () => {
   });
 
   it('copies existing wa_auth rows once and isolates sessions while keeping tickets on clear', async () => {
-    const supabase = fakeSupabase([{ key: 'owner:creds', value: '{"registered":true}' }]);
+    const supabase = fakeSupabase([
+      { key: 'owner:creds', value: '{"registered":true}' },
+      { key: 'staging:creds', value: '{"registered":true}' },
+    ]);
     const owner = createSupabaseKv(supabase, 'owner');
     await owner.init();
     expect((await useKvAuthState(owner)).state.creds.registered).toBe(true);
@@ -122,6 +137,13 @@ describe('Supabase WhatsApp auth store', () => {
     await owner.clearAuth();
 
     expect([...supabase.rows.values()].map((row) => row.id).sort()).toEqual(['owner:tickets', 'staging:creds']);
+    expect(supabase.calls).toContain('delete:wa_auth');
+    expect(supabase.legacyRows.has('owner:creds')).toBe(false);
+    expect(supabase.legacyRows.has('staging:creds')).toBe(true);
+
+    const restarted = createSupabaseKv(supabase, 'owner');
+    await restarted.init();
+    expect((await restarted.getMany(['creds'])).has('creds')).toBe(false);
     expect(supabase.calls.filter((call) => call === 'upsert:whatsapp_sessions')).toHaveLength(3);
   });
 });

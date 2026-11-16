@@ -10,7 +10,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 const port = 4600 + Math.floor(Math.random() * 300);
 const secret = 'boot-test-secret';
 const sessionDir = mkdtempSync(join(tmpdir(), 'wa-boot-'));
-const file = fileURLToPath(new URL('./baileys.js', import.meta.url));
+const file = fileURLToPath(new URL('./src/baileys.js', import.meta.url));
 const output: string[] = [];
 const child = spawn(process.execPath, [file], {
   env: { ...process.env, PORT: String(port), INTERNAL_API_SECRET: secret, WA_SESSION_DIR: sessionDir, WA_AUTH_STORE: 'file', NODE_ENV: 'test' },
@@ -51,6 +51,7 @@ describe('WhatsApp bot boot', () => {
   it('protects /bot/qr with the internal secret', async () => {
     await waitForHealth();
     expect((await fetch(`http://127.0.0.1:${port}/bot/qr`)).status).toBe(403);
+    expect((await fetch(`http://127.0.0.1:${port}/bot/qr/regenerate`, { method: 'POST' })).status).toBe(403);
     const ok = await fetch(`http://127.0.0.1:${port}/bot/qr`, { headers: { 'X-Internal-Secret': secret } });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toMatchObject({ ok: true });
