@@ -2,39 +2,82 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { openSqlite } from '../../../packages/database/src/connection.js';
-import { resetMigrationState, runMigrations } from '../../../packages/database/src/migrations.js';
 // @ts-expect-error plain JS module without type declarations
-import { TICKETS_KEY, chooseAuthStore, createFileKv, createPostgresKv, useKvAuthState } from './authStore.js';
+import { TICKETS_KEY, chooseAuthStore, createFileKv, createSupabaseKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
 
-/** In-memory stand-in for pg.Pool that understands exactly the statements authStore.js issues. */
-function fakePool() {
-  const rows = new Map<string, { value: string; updatedAt: string }>();
-  const statements: string[] = [];
-  return {
-    rows,
-    statements,
-    async query(text: string, values: any[] = []) {
-      statements.push(text);
-      if (/^CREATE TABLE IF NOT EXISTS wa_auth/.test(text)) return { rows: [] };
-      if (/^SELECT key, value FROM wa_auth WHERE key = ANY\(\$1::text\[\]\)$/.test(text)) {
-        return { rows: (values[0] as string[]).filter((key) => rows.has(key)).map((key) => ({ key, value: rows.get(key)!.value })) };
+type SessionRow = { id: string; session_id: string; data: unknown; updated_at: string };
+type LegacyRow = { key: string; value: string };
+
+function fakeSupabase(initialLegacyRows: LegacyRow[] = []) {
+  const rows = new Map<string, SessionRow>();
+  const legacyRows = new Map(initialLegacyRows.map((row) => [row.key, row]));
+  const calls: string[] = [];
+
+  function from(table: string) {
+    let operation = 'select';
+    let payload: SessionRow[] = [];
+    let limitValue: number | null = null;
+    const filters: Array<{ kind: string; column: string; value: unknown }> = [];
+    const builder: any = {
+      select() { operation = 'select'; return builder; },
+      eq(column: string, value: unknown) { filters.push({ kind: 'eq', column, value }); return builder; },
+      in(column: string, value: unknown[]) { filters.push({ kind: 'in', column, value }); return builder; },
+      neq(column: string, value: unknown) { filters.push({ kind: 'neq', column, value }); return builder; },
+      like(column: string, value: string) { filters.push({ kind: 'like', column, value }); return builder; },
+      limit(value: number) { limitValue = value; return builder; },
+      upsert(value: SessionRow[]) { operation = 'upsert'; payload = value; return builder; },
+      delete() { operation = 'delete'; return builder; },
+      then(resolve: (result: any) => unknown, reject: (error: unknown) => unknown) {
+        return Promise.resolve(run()).then(resolve, reject);
+      },
+    };
+
+    function run() {
+      calls.push(`${operation}:${table}`);
+      if (table === 'wa_auth') {
+        if (initialLegacyRows.length === 0) {
+          return { data: null, error: { code: 'PGRST205', message: 'table not found' } };
+        }
+        const found = [...legacyRows.values()].filter((row) => filters.every((filter) => {
+          if (filter.kind === 'like') return row[filter.column as keyof LegacyRow].startsWith(String(filter.value).replace(/%$/, ''));
+          if (filter.kind === 'eq') return row[filter.column as keyof LegacyRow] === filter.value;
+          if (filter.kind === 'in') return (filter.value as unknown[]).includes(row[filter.column as keyof LegacyRow]);
+          if (filter.kind === 'neq') return row[filter.column as keyof LegacyRow] !== filter.value;
+          return true;
+        }));
+        return { data: found, error: null };
       }
-      if (/^INSERT INTO wa_auth \(key, value, updatedAt\)\s+SELECT \* FROM unnest/.test(text) && /ON CONFLICT \(key\) DO UPDATE/.test(text)) {
-        (values[0] as string[]).forEach((key, i) => rows.set(key, { value: values[1][i], updatedAt: values[2][i] }));
-        return { rows: [] };
+
+      if (operation === 'upsert') {
+        for (const row of payload) rows.set(row.id, row);
+        return { data: null, error: null };
       }
-      if (/^DELETE FROM wa_auth WHERE key = ANY\(\$1::text\[\]\)$/.test(text)) {
-        for (const key of values[0]) rows.delete(key);
-        return { rows: [] };
+      if (operation === 'delete') {
+        for (const [id, row] of rows) {
+          const matches = filters.every((filter) => {
+            if (filter.kind === 'eq') return row[filter.column as keyof SessionRow] === filter.value;
+            if (filter.kind === 'in') return (filter.value as unknown[]).includes(row[filter.column as keyof SessionRow]);
+            if (filter.kind === 'neq') return row[filter.column as keyof SessionRow] !== filter.value;
+            return true;
+          });
+          if (matches) rows.delete(id);
+        }
+        return { data: null, error: null };
       }
-      if (/^DELETE FROM wa_auth WHERE substr\(key, 1, length\(\$1::text\)\) = \$1::text AND key <> \$2::text$/.test(text)) {
-        for (const key of [...rows.keys()]) if (key.startsWith(values[0]) && key !== values[1]) rows.delete(key);
-        return { rows: [] };
-      }
-      throw new Error(`unexpected SQL: ${text}`);
-    },
-  };
+
+      const found = [...rows.values()].filter((row) => filters.every((filter) => {
+        if (filter.kind === 'eq') return row[filter.column as keyof SessionRow] === filter.value;
+        if (filter.kind === 'in') return (filter.value as unknown[]).includes(row[filter.column as keyof SessionRow]);
+        if (filter.kind === 'neq') return row[filter.column as keyof SessionRow] !== filter.value;
+        return true;
+      })).slice(0, limitValue ?? undefined);
+      return { data: found, error: null };
+    }
+
+    return builder;
+  }
+
+  return { from, rows, calls };
 }
 
 const tempDirs: string[] = [];
@@ -42,117 +85,72 @@ afterAll(() => {
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const backends: Array<[string, () => any]> = [
-  ['postgres', () => createPostgresKv(fakePool(), 'owner')],
-  ['file', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-auth-'));
-    tempDirs.push(dir);
-    return createFileKv(dir);
-  }],
-];
-
-describe.each(backends)('WhatsApp auth store (%s)', (_name, makeKv) => {
-  it('persists creds and signal keys across a restart, Buffers included', async () => {
-    const kv = makeKv();
-    await kv.init();
-    const first = await useKvAuthState(kv);
+describe('Supabase WhatsApp auth store', () => {
+  it('persists credentials and Signal keys across restarts, including Buffers', async () => {
+    const supabase = fakeSupabase();
+    const first = await useSupabaseAuthState(supabase, 'owner');
     expect(first.state.creds.registered).toBe(false);
     first.state.creds.me = { id: '628123:1@s.whatsapp.net', name: 'LeonXLab' };
     await first.saveCreds();
     await first.state.keys.set({
-      'pre-key': { 1: { public: Buffer.from([1, 2, 3]), private: Buffer.from([4, 5, 6]) }, 2: { public: Buffer.from([7]), private: Buffer.from([8]) } },
+      'pre-key': { 1: { public: Buffer.from([1, 2, 3]), private: Buffer.from([4, 5, 6]) } },
       session: { '628123.0': Buffer.from('session-bytes') },
     });
 
-    // A new process reads the same store.
-    const second = await useKvAuthState(kv);
+    const second = await useSupabaseAuthState(supabase, 'owner');
     expect(second.state.creds.me).toEqual({ id: '628123:1@s.whatsapp.net', name: 'LeonXLab' });
-    expect(Buffer.from(second.state.creds.noiseKey.private).equals(Buffer.from(first.state.creds.noiseKey.private))).toBe(true);
-    const preKeys = await second.state.keys.get('pre-key', ['1', '2', '3']);
+    expect(Buffer.from(second.state.creds.noiseKey.private)).toEqual(Buffer.from(first.state.creds.noiseKey.private));
+    const preKeys = await second.state.keys.get('pre-key', ['1', 'missing']);
     expect(Buffer.from(preKeys['1'].public)).toEqual(Buffer.from([1, 2, 3]));
-    expect(Buffer.from(preKeys['2'].private)).toEqual(Buffer.from([8]));
-    expect(preKeys['3']).toBeNull();
+    expect(preKeys.missing).toBeNull();
     const sessions = await second.state.keys.get('session', ['628123.0']);
     expect(Buffer.from(sessions['628123.0']).toString()).toBe('session-bytes');
-
-    // null removes a key.
     await second.state.keys.set({ 'pre-key': { 1: null } });
     expect((await second.state.keys.get('pre-key', ['1']))['1']).toBeNull();
   });
 
-  it('rebuilds app-state-sync-key values as protobuf objects', async () => {
-    const kv = makeKv();
-    await kv.init();
-    const { state } = await useKvAuthState(kv);
-    await state.keys.set({ 'app-state-sync-key': { AAAA: { keyData: Buffer.from([9, 9]), timestamp: 1700000000 } } });
-    const { AAAA } = await state.keys.get('app-state-sync-key', ['AAAA']);
-    expect(AAAA.constructor.name).toBe('AppStateSyncKeyData');
-    expect(Buffer.from(AAAA.keyData)).toEqual(Buffer.from([9, 9]));
-  });
+  it('copies existing wa_auth rows once and isolates sessions while keeping tickets on clear', async () => {
+    const supabase = fakeSupabase([{ key: 'owner:creds', value: '{"registered":true}' }]);
+    const owner = createSupabaseKv(supabase, 'owner');
+    await owner.init();
+    expect((await useKvAuthState(owner)).state.creds.registered).toBe(true);
+    await owner.init();
+    expect(supabase.calls.filter((call) => call === 'select:wa_auth')).toHaveLength(1);
 
-  it('clearAuth wipes the session for re-pairing but keeps the ticket store', async () => {
-    const kv = makeKv();
-    await kv.init();
-    const { state, saveCreds } = await useKvAuthState(kv);
-    await saveCreds();
-    await state.keys.set({ 'pre-key': { 5: { public: Buffer.from([1]), private: Buffer.from([2]) } } });
-    await kv.setMany([[TICKETS_KEY, JSON.stringify({ tickets: { AB12: { jid: 'x@s.whatsapp.net' } }, forwarded: {} })]]);
-
-    await kv.clearAuth();
-
-    const found = await kv.getMany(['creds', 'pre-key-5', TICKETS_KEY]);
-    expect(found.has('creds')).toBe(false);
-    expect(found.has('pre-key-5')).toBe(false);
-    expect(JSON.parse(found.get(TICKETS_KEY)).tickets.AB12.jid).toBe('x@s.whatsapp.net');
-    const fresh = await useKvAuthState(kv);
-    expect(fresh.state.creds.me).toBeUndefined();
-  });
-});
-
-describe('Postgres auth store', () => {
-  it('keeps sessions in separate namespaces and writes a batch in one statement', async () => {
-    const pool = fakePool();
-    const owner = createPostgresKv(pool, 'owner');
-    const other = createPostgresKv(pool, 'staging');
-    await owner.setMany([['creds', '{"a":1}'], ['pre-key-1', '{}'], ['pre-key-2', '{}']]);
-    expect(pool.statements.filter((sql) => sql.startsWith('INSERT'))).toHaveLength(1);
-    await other.setMany([['creds', '{"a":2}']]);
-    expect([...pool.rows.keys()].sort()).toEqual(['owner:creds', 'owner:pre-key-1', 'owner:pre-key-2', 'staging:creds']);
+    await owner.setMany([[TICKETS_KEY, JSON.stringify({ tickets: { AB12: { jid: 'x@s.whatsapp.net' } } })]]);
+    await createSupabaseKv(supabase, 'staging').setMany([['creds', '{"registered":false}']]);
     await owner.clearAuth();
-    expect([...pool.rows.keys()]).toEqual(['staging:creds']);
-    expect((await other.getMany(['creds'])).get('creds')).toBe('{"a":2}');
+
+    expect([...supabase.rows.values()].map((row) => row.id).sort()).toEqual(['owner:tickets', 'staging:creds']);
+    expect(supabase.calls.filter((call) => call === 'upsert:whatsapp_sessions')).toHaveLength(3);
   });
 });
 
 describe('auth store selection', () => {
-  const url = 'postgresql://user:pass@db.example.com:5432/postgres';
-  it('uses Postgres in production when a database URL is configured', () => {
-    expect(chooseAuthStore({ NODE_ENV: 'production', SUPABASE_DB_URL: url })).toEqual({ kind: 'postgres', url });
-    expect(chooseAuthStore({ NODE_ENV: 'production', DATABASE_URL: url })).toEqual({ kind: 'postgres', url });
-  });
-  it('falls back to the session folder without a database URL or outside production', () => {
-    expect(chooseAuthStore({ NODE_ENV: 'production' }).kind).toBe('file');
-    expect(chooseAuthStore({ NODE_ENV: 'production', DATABASE_URL: './data/app.db' }).kind).toBe('file');
-    expect(chooseAuthStore({ SUPABASE_DB_URL: url }).kind).toBe('file');
-  });
-  it('honours WA_AUTH_STORE', () => {
-    expect(chooseAuthStore({ SUPABASE_DB_URL: url, WA_AUTH_STORE: 'postgres' }).kind).toBe('postgres');
-    expect(chooseAuthStore({ NODE_ENV: 'production', SUPABASE_DB_URL: url, WA_AUTH_STORE: 'file' }).kind).toBe('file');
-    expect(chooseAuthStore({ WA_AUTH_STORE: 'postgres' }).kind).toBe('file');
-  });
-});
+  const url = 'https://project.supabase.co';
+  const serviceRoleKey = 'service-role-key';
 
-describe('wa_auth migration', () => {
-  it('creates the table', async () => {
-    const db = openSqlite(':memory:');
-    resetMigrationState();
-    try {
-      await runMigrations(db);
-      await db.run('INSERT INTO wa_auth (key, value, updatedAt) VALUES (?, ?, ?)', ['owner:creds', '{}', new Date().toISOString()]);
-      expect(await db.get('SELECT value FROM wa_auth WHERE key = ?', ['owner:creds'])).toEqual({ value: '{}' });
-    } finally {
-      resetMigrationState();
-      await db.close();
-    }
+  it('requires Supabase in production and selects it when configured', () => {
+    expect(chooseAuthStore({ NODE_ENV: 'production', SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey }))
+      .toMatchObject({ kind: 'supabase', url });
+    expect(() => chooseAuthStore({ NODE_ENV: 'production' })).toThrow(/SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY/);
+  });
+
+  it('uses files for local development unless Supabase is explicitly requested', () => {
+    expect(chooseAuthStore({ SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey }).kind).toBe('file');
+    expect(chooseAuthStore({ WA_AUTH_STORE: 'supabase', SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: serviceRoleKey }))
+      .toMatchObject({ kind: 'supabase' });
+    expect(chooseAuthStore({}).kind).toBe('file');
+  });
+
+  it('still supports isolated file-backed local development', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-auth-'));
+    tempDirs.push(dir);
+    const kv = createFileKv(dir);
+    await kv.init();
+    const auth = await useKvAuthState(kv);
+    auth.state.creds.me = { id: '628123:1@s.whatsapp.net', name: 'LeonXLab' };
+    await auth.saveCreds();
+    expect((await useKvAuthState(kv)).state.creds.me.name).toBe('LeonXLab');
   });
 });

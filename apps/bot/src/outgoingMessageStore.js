@@ -25,7 +25,7 @@ function decodeEntry(raw) {
  * Outgoing message store so Baileys can resend messages requested by recipient devices.
  *
  * An in-memory Map is a write-through cache for fast local reads; an optional KV backend
- * (Postgres wa_auth in production, file KV locally) persists entries so the outbox survives
+ * (Supabase in production, file KV locally) persists entries so the outbox survives
  * restarts. `save`/`get` are async: reads fall through to the KV store on a memory miss,
  * which is what makes Baileys' `getMessage` resend work after a restart.
  */
@@ -86,7 +86,7 @@ export function createOutgoingMessageStore({ kv, maxEntries = DEFAULT_MAX_ENTRIE
   };
 }
 
-/** Build a store backed by the same KV as the WhatsApp auth store (Postgres or file). */
+/** Build a store backed by the same KV as the WhatsApp auth store (Supabase or file). */
 export function createKvOutgoingMessageStore(env, dir) {
   const kv = chooseAuthStore(env).kind === 'file' ? createFileKv(dir) : createAuthKv(env, dir);
   return createOutgoingMessageStore({ kv });

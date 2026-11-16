@@ -1,61 +1,124 @@
 import fs from 'node:fs/promises';
 import { join } from 'node:path';
-import pg from 'pg';
+import { createClient } from '@supabase/supabase-js';
 import { BufferJSON, initAuthCreds, proto } from '@whiskeysockets/baileys';
 
 /**
  * Persistent storage for the WhatsApp session (Baileys creds + signal keys) and the ticket store.
  *
- * Production keeps everything in Postgres (table wa_auth, created by migration 6 in
- * packages/database) so pairing survives Heroku deploys and daily dyno restarts. Development
- * falls back to the local session folder, using the same file names as useMultiFileAuthState.
+ * Production keeps everything in Supabase (table whatsapp_sessions) so pairing survives Heroku
+ * deploys and daily dyno restarts. Development can use the local session folder.
  *
  * Both backends are a small key/value store holding JSON strings:
  *   getMany(keys) -> Map<key, string>, setMany([[key, string | null]]) (null deletes),
  *   clearAuth() removes the session but keeps the ticket store.
  */
 
-export const AUTH_TABLE_DDL = 'CREATE TABLE IF NOT EXISTS wa_auth (key TEXT PRIMARY KEY, value TEXT NOT NULL, updatedAt TEXT NOT NULL)';
+export const SESSION_TABLE = 'whatsapp_sessions';
 export const TICKETS_KEY = 'tickets';
 const CREDS_KEY = 'creds';
+const LEGACY_TABLE = 'wa_auth';
 
-/** Postgres backend. `pool` only needs `query(text, values)`; keys are namespaced per session. */
-export function createPostgresKv(pool, namespace = 'owner') {
-  const prefix = `${namespace}:`;
-  return {
-    kind: 'postgres',
+function assertNoSupabaseError(error, operation) {
+  if (error) throw new Error(`[bot] Supabase ${operation} failed: ${error.message || error.code || 'unknown error'}`);
+}
+
+/** Supabase REST backend. Auth state keys are isolated by session_id and namespaced row id. */
+export function createSupabaseKv(supabase, sessionId = 'owner') {
+  if (!sessionId || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) {
+    throw new Error('WA_SESSION_NAME must contain only letters, numbers, "_" or "-".');
+  }
+  const idFor = (key) => `${sessionId}:${key}`;
+  const prefix = `${sessionId}:`;
+  const kv = {
+    kind: 'supabase',
+    client: supabase,
+    sessionId,
     async init() {
-      // The API runs the same DDL as a migration; the bot may start first, so it is idempotent here too.
-      await pool.query(AUTH_TABLE_DDL);
+      const { data: existing, error: existingError } = await supabase
+        .from(SESSION_TABLE)
+        .select('id')
+        .eq('session_id', sessionId)
+        .eq('id', idFor(CREDS_KEY))
+        .limit(1);
+      assertNoSupabaseError(existingError, `read ${SESSION_TABLE}`);
+      if (existing?.length) return;
+
+      // Copy the previous Postgres-backed session once, without deleting its backup rows.
+      const { data: legacy, error: legacyError } = await supabase
+        .from(LEGACY_TABLE)
+        .select('key,value')
+        .like('key', `${prefix}%`);
+      if (legacyError) {
+        if (legacyError.code === 'PGRST205' || legacyError.code === '42P01') return;
+        assertNoSupabaseError(legacyError, `read legacy ${LEGACY_TABLE}`);
+      }
+      if (legacy?.length) {
+        await kv.setMany(legacy
+          .filter((row) => row.key.startsWith(prefix))
+          .map((row) => [row.key.slice(prefix.length), row.value]));
+      }
     },
     async getMany(keys) {
       const found = new Map();
       if (!keys.length) return found;
-      const result = await pool.query('SELECT key, value FROM wa_auth WHERE key = ANY($1::text[])', [keys.map((key) => prefix + key)]);
-      for (const row of result.rows) found.set(row.key.slice(prefix.length), row.value);
+      const { data, error } = await supabase
+        .from(SESSION_TABLE)
+        .select('id,data')
+        .eq('session_id', sessionId)
+        .in('id', keys.map(idFor));
+      assertNoSupabaseError(error, `read ${SESSION_TABLE}`);
+      for (const row of data || []) {
+        const key = row.id.slice(prefix.length);
+        found.set(key, JSON.stringify(row.data));
+      }
       return found;
     },
     async setMany(entries) {
-      const now = new Date().toISOString();
-      const upserts = entries.filter(([, value]) => value !== null && value !== undefined);
-      const deletes = entries.filter(([, value]) => value === null || value === undefined).map(([key]) => prefix + key);
-      if (upserts.length) {
-        await pool.query(
-          `INSERT INTO wa_auth (key, value, updatedAt)
-           SELECT * FROM unnest($1::text[], $2::text[], $3::text[])
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updatedAt = EXCLUDED.updatedAt`,
-          [upserts.map(([key]) => prefix + key), upserts.map(([, value]) => value), upserts.map(() => now)],
-        );
+      const writes = [];
+      const deletes = [];
+      for (const [key, value] of entries) {
+        if (value === null || value === undefined) {
+          deletes.push(idFor(key));
+          continue;
+        }
+        let data;
+        try {
+          data = JSON.parse(value);
+        } catch (error) {
+          throw new Error(`[bot] Cannot persist non-JSON session key "${key}": ${error.message}`);
+        }
+        writes.push({ id: idFor(key), session_id: sessionId, data, updated_at: new Date().toISOString() });
       }
-      if (deletes.length) await pool.query('DELETE FROM wa_auth WHERE key = ANY($1::text[])', [deletes]);
+      if (writes.length) {
+        const { error } = await supabase.from(SESSION_TABLE).upsert(writes, { onConflict: 'id' });
+        assertNoSupabaseError(error, `upsert ${SESSION_TABLE}`);
+      }
+      if (deletes.length) {
+        const { error } = await supabase.from(SESSION_TABLE).delete().eq('session_id', sessionId).in('id', deletes);
+        assertNoSupabaseError(error, `delete from ${SESSION_TABLE}`);
+      }
     },
     async clearAuth() {
-      await pool.query('DELETE FROM wa_auth WHERE substr(key, 1, length($1::text)) = $1::text AND key <> $2::text', [prefix, prefix + TICKETS_KEY]);
+      const { error } = await supabase
+        .from(SESSION_TABLE)
+        .delete()
+        .eq('session_id', sessionId)
+        .neq('id', idFor(TICKETS_KEY));
+      assertNoSupabaseError(error, `clear ${SESSION_TABLE}`);
     },
   };
+  return kv;
 }
 
-/** File backend: one `<key>.json` per entry, compatible with useMultiFileAuthState folders. */
+/** Baileys AuthenticationState backed by the Supabase session table. */
+export async function useSupabaseAuthState(supabase, sessionId = 'owner') {
+  const kv = createSupabaseKv(supabase, sessionId);
+  await kv.init();
+  return useKvAuthState(kv);
+}
+
+/** File backend: one `<key>.json` per entry, for local development only. */
 export function createFileKv(dir) {
   const fileOf = (key) => join(dir, `${key.replace(/\//g, '__').replace(/:/g, '-')}.json`);
   const locks = new Map();
@@ -75,8 +138,8 @@ export function createFileKv(dir) {
       await Promise.all(keys.map((key) => withLock(fileOf(key), async () => {
         try {
           found.set(key, await fs.readFile(fileOf(key), 'utf8'));
-        } catch {
-          // missing entry
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
         }
       })));
       return found;
@@ -84,11 +147,16 @@ export function createFileKv(dir) {
     async setMany(entries) {
       await fs.mkdir(dir, { recursive: true });
       await Promise.all(entries.map(([key, value]) => withLock(fileOf(key), () => (
-        value === null || value === undefined ? fs.unlink(fileOf(key)).catch(() => undefined) : fs.writeFile(fileOf(key), value)
+        value === null || value === undefined ? fs.unlink(fileOf(key)).catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        }) : fs.writeFile(fileOf(key), value)
       ))));
     },
     async clearAuth() {
-      const files = await fs.readdir(dir).catch(() => []);
+      const files = await fs.readdir(dir).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
       await Promise.all(files.filter((name) => name !== `${TICKETS_KEY}.json`).map((name) => fs.rm(join(dir, name), { recursive: true, force: true })));
     },
   };
@@ -128,30 +196,28 @@ export async function useKvAuthState(kv) {
   };
 }
 
-export function postgresUrlFrom(env) {
-  return [env.SUPABASE_DB_URL, env.DATABASE_URL].find((value) => value && /^(postgres|postgresql):\/\//i.test(value)) || '';
-}
-
 /**
- * Picks the backend. Postgres is used in production when a database URL is configured; locally the
- * .ENV may point at the production database, and a dev bot sharing the production session would
- * knock the live bot offline, so development uses the folder unless WA_AUTH_STORE=postgres.
+ * Production must use Supabase so Heroku restarts cannot erase the paired session. Local development
+ * stays file-backed unless SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and WA_AUTH_STORE=supabase are set.
  */
 export function chooseAuthStore(env) {
-  const url = postgresUrlFrom(env);
   const requested = String(env.WA_AUTH_STORE || '').toLowerCase();
-  if (requested === 'file' || !url) return { kind: 'file', url: '' };
-  if (requested === 'postgres' || env.NODE_ENV === 'production') return { kind: 'postgres', url };
-  return { kind: 'file', url: '' };
+  const url = String(env.SUPABASE_URL || '').replace(/\/$/, '');
+  const serviceRoleKey = String(env.SUPABASE_SERVICE_ROLE_KEY || '');
+  if (env.NODE_ENV === 'production' || requested === 'supabase') {
+    if (!url || !serviceRoleKey) {
+      throw new Error('SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for the WhatsApp session store.');
+    }
+    return { kind: 'supabase', url, serviceRoleKey };
+  }
+  return { kind: 'file', url: '', serviceRoleKey: '' };
 }
 
 export function createAuthKv(env, dir) {
   const choice = chooseAuthStore(env);
   if (choice.kind === 'file') return createFileKv(dir);
-  const ssl = env.SUPABASE_DB_CA
-    ? { ca: env.SUPABASE_DB_CA.replace(/\\n/g, '\n') }
-    : /localhost|127\.0\.0\.1/.test(choice.url) ? undefined : { rejectUnauthorized: false };
-  const pool = new pg.Pool({ connectionString: choice.url, ssl, max: 2, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
-  pool.on('error', (error) => console.error('[bot] auth store idle client error:', error.message));
-  return createPostgresKv(pool, env.WA_SESSION_NAME || 'owner');
+  const supabase = createClient(choice.url, choice.serviceRoleKey, {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  });
+  return createSupabaseKv(supabase, env.WA_SESSION_NAME || 'owner');
 }

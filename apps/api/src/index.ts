@@ -22,6 +22,7 @@ import { lxpayRoutes } from './routes/lxpay.js';
 import { releaseHubRoutes } from './routes/releaseHub.js';
 import { otpRoutes } from './routes/otp.js';
 import { organizationRoutes } from './routes/organizations.js';
+import { pingOwnerRoutes } from './routes/pingOwner.js';
 import { getStatus } from './services/statusService.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
@@ -133,6 +134,7 @@ export function createApp() {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await getStatus());
   });
+  app.use('/api/ping-owner', pingOwnerRoutes);
   app.get(['/api', '/api/'], (_req, res) => res.json(API_INDEX));
   app.use('/api/auth', authRoutes);
   app.use('/api/organizations', organizationRoutes);

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
+import NodeCache from 'node-cache';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
-import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
+import { TICKETS_KEY, createAuthKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 
 /**
@@ -32,17 +33,30 @@ const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ownerJid = process.env.OWNER_JID || (ownerNumber ? `${ownerNumber}@s.whatsapp.net` : '');
 const ownerLid = String(process.env.OWNER_LID || '').trim();
 const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
-// Session + tickets: Postgres (wa_auth) in production so pairing survives restarts, else authDir.
+// Session + tickets: Supabase in production so pairing survives restarts, else authDir.
 const authKv = createAuthKv(process.env, authDir);
 
 let sock;
 let latestQr = '';
 let ready = false;
 let connectedAt = null;
+const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
+const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
 const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
+
+function messageCacheKey(key) {
+  if (!key?.id) return '';
+  return `${key.remoteJid || ''}|${key.participant || ''}|${key.id}`;
+}
+
+function cacheMessage(message) {
+  const key = messageCacheKey(message?.key);
+  if (key && message.message) messageCache.set(key, message.message);
+}
 
 async function sendMessage(jid, content, options) {
   const sent = await sock.sendMessage(jid, content, options);
+  cacheMessage(sent);
   try {
     await outgoingMessages.save(sent?.key, sent?.message);
   } catch {
@@ -307,10 +321,14 @@ async function handleMessage(message) {
 // ── connection ───────────────────────────────────────────────────────────────
 
 async function connect() {
-  const { state, saveCreds } = await useKvAuthState(authKv);
+  const authState = authKv.kind === 'supabase'
+    ? await useSupabaseAuthState(authKv.client, authKv.sessionId)
+    : await useKvAuthState(authKv);
+  const { state, saveCreds } = authState;
   sock = makeWASocket({
     auth: { creds: state.creds, keys: makeCacheableSignalKeyStore(state.keys) },
-    getMessage: async (key) => outgoingMessages.get(key),
+    getMessage: async (key) => messageCache.get(messageCacheKey(key)) || outgoingMessages.get(key),
+    msgRetryCounterCache,
     printQRInTerminal: false,
     browser: ['LeonXLab', 'Chrome', '1.0.0'],
   });
@@ -341,6 +359,7 @@ async function connect() {
   });
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const message of messages) {
+      cacheMessage(message);
       if (message.key.fromMe) outgoingMessages.save(message.key, message.message);
     }
     if (type !== 'notify') return;
