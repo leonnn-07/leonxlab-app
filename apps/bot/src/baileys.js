@@ -7,7 +7,7 @@ import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
-import { TICKETS_KEY, createAuthKv, useKvAuthState, useSupabaseAuthState } from './authStore.js';
+import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
 import { createIncomingMediaToR2 } from './incomingMediaToR2.js';
 import { createLocalSessionLease, createSupabaseSessionLease } from './sessionLease.js';
@@ -524,9 +524,7 @@ async function connect() {
   connectionState = 'connecting';
   let authState;
   try {
-    authState = authKv.kind === 'supabase'
-      ? await useSupabaseAuthState(authKv.client, authKv.sessionId)
-      : await useKvAuthState(authKv);
+    authState = await useKvAuthState(authKv);
   } catch (error) {
     if (generation === socketGeneration) {
       connectionState = 'session-error';
@@ -812,7 +810,7 @@ async function shutdown(signal, { exitCode = 0 } = {}) {
     previousSock?.end(new Error(`WhatsApp bot stopping: ${signal}`));
     try {
       await ticketSave;
-      await authKv.flushWrites?.();
+      await authKv.flushWrites();
     } catch (error) {
       console.error('[bot] session write flush failed', { errorName: error?.name || 'Error' });
       exitCode = 1;
