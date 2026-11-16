@@ -173,8 +173,7 @@ function VersionRow({ v, apiKey, onChanged }: { v: Version; apiKey: string; onCh
           <div className="flex flex-wrap gap-2 border-t border-[color:var(--line)] pt-4">
             {v.status === 'draft' && <button type="button" className="btn-outline" onClick={() => void act('Tersimpan.', () => call('', { method: 'PATCH', body: JSON.stringify({ notes: notes.filter((n) => n.text.trim()), silentArgs, mandatory }) }))}>Simpan</button>}
             {v.status === 'draft' && <button type="button" className="btn-primary" disabled={!v.file} onClick={() => void act('Dipublikasikan.', async () => {
-              await call('', { method: 'PATCH', body: JSON.stringify({ notes: notes.filter((n) => n.text.trim()), silentArgs, mandatory }) });
-              await call('/publish', { method: 'POST' });
+              await call('/publish', { method: 'POST', body: JSON.stringify({ notes: notes.filter((n) => n.text.trim()), silentArgs, mandatory }) });
             })}>Publikasikan</button>}
             {v.status === 'published' && <button type="button" className="btn-outline" onClick={() => void act('Dikembalikan ke draft.', () => call('/unpublish', { method: 'POST' }))}>Batalkan publikasi</button>}
             <button type="button" className="btn-ghost ml-auto text-[#a4262c]" onClick={() => { if (window.confirm(`Hapus versi ${v.version} beserta file-nya?`)) void act('Dihapus.', () => call('', { method: 'DELETE' })); }}>Hapus versi</button>

@@ -8,7 +8,7 @@ import jwt from 'jsonwebtoken';
 process.env.INTERNAL_API_SECRET = 'internal-test-secret';
 process.env.LOCAL_PUBLIC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'rh-test-'));
 
-const { createApp } = await import('../index.js');
+const { createApp } = await import('../index.ts');
 const { runMigrations } = await import('@database/migrations');
 const { seedDefaultData } = await import('../seed.js');
 const { compareVersions } = await import('../services/rhService.js');
@@ -109,7 +109,7 @@ describe('ReleaseHub', () => {
     });
     expect(saved.status).toBe(200);
     expect(saved.body.version.notes).toEqual(savedNotes);
-    expect((await api('/api/rh/v1/project')).body.versions.find((version: { version: string }) => version.version === '1.1.0').notes).toEqual(savedNotes);
+    expect((await api('/api/rh/v1/project', { headers: auth })).body.versions.find((version: { version: string }) => version.version === '1.1.0').notes).toEqual(savedNotes);
 
     // Publishing without a file is refused; only installer file types are accepted.
     expect((await api('/api/rh/v1/project/versions/1.1.0/publish', { method: 'POST', headers: auth })).status).toBe(409);
@@ -124,12 +124,17 @@ describe('ReleaseHub', () => {
     // Nothing is visible publicly before publish.
     expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.0.0`)).body.updateAvailable).toBe(false);
 
-    const published = await api('/api/rh/v1/project/versions/1.1.0/publish', { method: 'POST', headers: auth });
+    const publishNotes = [{ type: 'changed', text: 'Catatan tersimpan saat publikasi' }];
+    const published = await api('/api/rh/v1/project/versions/1.1.0/publish', {
+      method: 'POST', headers: auth,
+      json: { notes: publishNotes, mandatory: true, silentArgs: '/S' },
+    });
+    expect(published.body.version.notes).toEqual(publishNotes);
     expect(published.body.version.file).toMatchObject({ size: installer.length, sha256: createHash('sha256').update(installer).digest('hex'), silentArgs: '/S' });
 
     const check = await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.0.0`);
     expect(check.body).toMatchObject({ ok: true, updateAvailable: true, mandatory: true, latest: { version: '1.1.0' } });
-    expect(check.body.changes[0].notes).toEqual(savedNotes);
+    expect(check.body.changes[0].notes).toEqual(publishNotes);
     expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.1.0`)).body.updateAvailable).toBe(false);
 
     const download = await realFetch(`${base}${new URL(check.body.latest.file.url).pathname}`);
@@ -144,6 +149,13 @@ describe('ReleaseHub', () => {
 
     // Published versions cannot get a different file.
     expect((await api('/api/rh/v1/project/versions/1.1.0/upload-url', { method: 'POST', headers: auth, json: { fileName: 'other.exe' } })).status).toBe(409);
+
+    const unpublished = await api('/api/rh/v1/project/versions/1.1.0/unpublish', { method: 'POST', headers: auth });
+    expect(unpublished.body.version.notes).toEqual(publishNotes);
+    expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.0.0`)).body.updateAvailable).toBe(false);
+    const republished = await api('/api/rh/v1/project/versions/1.1.0/publish', { method: 'POST', headers: auth });
+    expect(republished.body.version.notes).toEqual(publishNotes);
+    expect((await api(`/api/rh/v1/projects/${rh.projectId}/latest?current=1.0.0`)).body.changes[0].notes).toEqual(publishNotes);
   });
 
   it('copies GitHub Release installers into private storage and returns a protected updater URL', async () => {

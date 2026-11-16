@@ -221,9 +221,15 @@ releaseHubRoutes.post('/v1/project/versions/:version/complete', asyncRoute(async
 }));
 
 releaseHubRoutes.post('/v1/project/versions/:version/publish', asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    notes: Notes.optional(),
+    mandatory: z.boolean().optional(),
+    silentArgs: z.string().max(200).optional(),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ ok: false, error: 'invalid_request', message: parsed.error.issues[0]?.message });
   try {
     const project = await rhService.authenticate(req.headers.authorization);
-    return res.json({ ok: true, version: await rhService.publish(project, String(req.params.version)) });
+    return res.json({ ok: true, version: await rhService.publish(project, String(req.params.version), parsed.data) });
   } catch (error) {
     return fail(res, error);
   }

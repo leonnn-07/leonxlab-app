@@ -38,6 +38,7 @@ type RhVersion = {
 };
 
 export type ChangeNote = { type: 'added' | 'changed' | 'fixed' | 'removed' | 'security'; text: string };
+type VersionPatch = { notes?: ChangeNote[]; mandatory?: boolean; silentArgs?: string };
 
 const sha = (value: string) => createHash('sha256').update(value).digest();
 const newProjectId = () => `rh_${randomBytes(6).toString('hex')}`;
@@ -259,7 +260,7 @@ export const rhService = {
     return publicVersion((await this.getVersion(project.projectId, input.version))!);
   },
 
-  async updateVersion(project: RhProject, version: string, patch: { notes?: ChangeNote[]; mandatory?: boolean; silentArgs?: string; channel?: string }) {
+  async updateVersion(project: RhProject, version: string, patch: VersionPatch & { channel?: string }) {
     const row = await this.requireVersion(project, version);
     const next = {
       notes: patch.notes ? JSON.stringify(patch.notes) : row.notes,
@@ -351,17 +352,21 @@ export const rhService = {
     return publicVersion({ ...row, fileUrl, fileSize: size, sha256: checksum });
   },
 
-  async publish(project: RhProject, version: string) {
+  async publish(project: RhProject, version: string, patch: VersionPatch = {}) {
     let row = await this.requireVersion(project, version);
     if (!row.fileUrl) {
       await this.finalizeFile(project, version);
       row = await this.requireVersion(project, version);
     }
     const now = new Date().toISOString();
-    if (row.status !== 'published') {
-      await getDb().run("UPDATE rh_versions SET status = 'published', publishedAt = ?, updatedAt = ? WHERE id = ?", [now, now, row.id]);
-    }
-    const published = publicVersion({ ...row, status: 'published', publishedAt: row.publishedAt || now });
+    const notes = patch.notes === undefined ? row.notes : JSON.stringify(patch.notes);
+    const mandatory = patch.mandatory === undefined ? Number(row.mandatory) : patch.mandatory ? 1 : 0;
+    const silentArgs = patch.silentArgs ?? row.silentArgs ?? '';
+    await getDb().run(
+      "UPDATE rh_versions SET notes = ?, mandatory = ?, silentArgs = ?, status = 'published', publishedAt = COALESCE(publishedAt, ?), updatedAt = ? WHERE id = ?",
+      [notes, mandatory, silentArgs, now, now, row.id],
+    );
+    const published = publicVersion((await this.requireVersion(project, version)));
     void this.fireWebhook(project, published);
     return published;
   },
