@@ -1,18 +1,16 @@
 import { config } from '../config.js';
+import { requestWaGateway } from './waGatewayClient.js';
 /** Calls the in-dyno WhatsApp bot. Failures are logged, never thrown: payments must not depend on WhatsApp. */
 async function callBot(path, body, attempts = 3) {
     let lastError = '';
     for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
-            const response = await fetch(`${config.botBaseUrl}${path}`, {
+            await requestWaGateway(path, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': config.internalApiSecret },
-                body: JSON.stringify(body),
-                signal: AbortSignal.timeout(10_000),
+                body,
+                timeoutMs: 10_000,
             });
-            if (response.ok)
-                return true;
-            lastError = (await response.text().catch(() => '')) || `HTTP ${response.status}`;
+            return true;
         }
         catch (error) {
             lastError = error instanceof Error ? error.message : String(error);

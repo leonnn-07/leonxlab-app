@@ -1,6 +1,6 @@
 import { Code, DocsShell, Endpoint, Section, Table } from '../components/docs';
 
-const BASE = 'https://leonxlab.app/api/otp/v1';
+const BASE = 'https://lma1s-wa.leonxlab.com/api/otp/v1';
 
 const SECTIONS = [
   ['mulai', 'Mulai cepat'],
@@ -35,6 +35,7 @@ export function OtpDocsPage() {
         </ol>
         <p>Base URL:</p>
         <Code>{BASE}</Code>
+        <p>URL lama di leonxlab.app tetap berfungsi sementara. Tanggal penonaktifan URL lama: __________.</p>
         <p className="text-[13px] text-[color:var(--ink-2)]">Semua nominal dalam rupiah bulat. Semua waktu dalam ISO-8601 UTC.</p>
       </Section>
 
@@ -129,7 +130,7 @@ export function OtpDocsPage() {
         <Endpoint method="POST" path="/send-otp" auth="secret" />
         <Code title="Request">{`{
   "serviceCode": "wa-otp",
-  "phone": "081234567890",
+  "phone": "62812****1234",
   "qty": 1,
   "metadata": { "orderId": "INV-2026-0042" }
 }`}</Code>
@@ -145,7 +146,7 @@ export function OtpDocsPage() {
     "reference": "otpo_m3k9x2a1f4c8",
     "serviceCode": "wa-otp",
     "channel": "whatsapp",
-    "phone": "6281234567890",
+    "phone": "62812****1234",
     "status": "SENT",
     "price": 350,
     "attempts": 0,
@@ -155,7 +156,7 @@ export function OtpDocsPage() {
   },
   "charged": { "unitPrice": 350, "total": 350, "currency": "IDR" },
   "balance": 49650,
-  "verifyUrl": "https://leonxlab.app/api/otp/v1/orders/otpo_m3k9x2a1f4c8/verify"
+  "verifyUrl": "https://lma1s-wa.leonxlab.com/api/otp/v1/orders/otpo_m3k9x2a1f4c8/verify"
 }`}</Code>
         <p>
           Respons <b>tidak pernah</b> memuat kode OTP. Kode hanya dikirim ke nomor tujuan; di database hanya tersimpan
@@ -164,7 +165,7 @@ export function OtpDocsPage() {
         </p>
         <p>Kirim ulang memakai order yang sudah ada (memotong saldo lagi, satu order baru):</p>
         <Endpoint method="POST" path="/resend-otp" auth="secret" />
-        <Code title="Request">{`{ "reference": "otpo_m3k9x2a1f4c8", "phone": "081234567890" }`}</Code>
+        <Code title="Request">{`{ "reference": "otpo_m3k9x2a1f4c8", "phone": "62812****1234" }`}</Code>
       </Section>
 
       <Section id="verifikasi" title="Verifikasi kode">
@@ -228,7 +229,7 @@ export function OtpDocsPage() {
         <Code title="otp.sent">{`{
   "event": "otp.sent",
   "reference": "otpo_m3k9x2a1f4c8",
-  "phone": "6281234567890",
+  "phone": "62812****1234",
   "serviceCode": "wa-otp",
   "status": "SENT",
   "price": 350,
@@ -250,7 +251,7 @@ export function OtpDocsPage() {
       </Section>
 
       <Section id="contoh" title="Contoh integrasi">
-        <Code title="Node.js — kirim lalu verifikasi">{`const BASE = 'https://leonxlab.app/api/otp/v1';
+        <Code title="Node.js — kirim lalu verifikasi">{`const BASE = 'https://lma1s-wa.leonxlab.com/api/otp/v1';
 const headers = { Authorization: \`Bearer \${process.env.OTP_API_KEY}\`, 'Content-Type': 'application/json' };
 
 // 1. Kirim kode ke nomor pengguna.
@@ -272,7 +273,7 @@ const result = await fetch(\`\${BASE}/orders/\${reference}/verify\`, {
 
 if (result.verified) await login(user);`}</Code>
         <Code title="PHP — kirim OTP">{`<?php
-$ch = curl_init('https://leonxlab.app/api/otp/v1/send-otp');
+$ch = curl_init('https://lma1s-wa.leonxlab.com/api/otp/v1/send-otp');
 curl_setopt_array($ch, [
     CURLOPT_POST => true,
     CURLOPT_RETURNTRANSFER => true,

@@ -1,1 +1,1 @@
-web: node src/baileys.js
+web: node src/server.js

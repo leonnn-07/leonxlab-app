@@ -1,7 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
 import { timingSafeEqual } from 'node:crypto';
-import { config } from '../config.js';
 
 export type Session = { sub: string; role: string; phone?: string };
 
@@ -9,7 +8,7 @@ export function readSession(req: Request): Session | null {
   const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) return null;
   try {
-    return jwt.verify(token, config.jwtSecret) as Session;
+    return jwt.verify(token, process.env.JWT_SECRET || 'dev-secret') as Session;
   } catch {
     return null;
   }
@@ -17,7 +16,7 @@ export function readSession(req: Request): Session | null {
 
 export function isInternalRequest(req: Request) {
   const received = req.headers['x-internal-secret'];
-  const expected = config.internalApiSecret;
+  const expected = process.env.INTERNAL_API_SECRET || process.env.WA_GATEWAY_TOKEN || '';
   if (!expected || typeof received !== 'string') return false;
   const a = Buffer.from(received);
   const b = Buffer.from(expected);

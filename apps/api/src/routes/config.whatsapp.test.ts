@@ -5,6 +5,7 @@ process.env.NODE_ENV = 'test';
 process.env.BOT_SETUP_KEY = 'test-setup-key';
 process.env.BOT_API_BASE = 'http://bot.example.invalid';
 process.env.INTERNAL_API_SECRET = 'test-internal-secret';
+process.env.WA_GATEWAY_ADMIN_TOKEN = 'test-admin-token';
 
 // @ts-expect-error Exercise the JavaScript module used by the production API.
 const { configRoutes } = await import('./config.js?runtime');
@@ -52,7 +53,7 @@ describe('WhatsApp setup endpoint production JavaScript runtime', () => {
     expect(botFetch).toHaveBeenCalledTimes(31);
     expect(botFetch).toHaveBeenCalledWith(
       'http://bot.example.invalid/bot/qr',
-      expect.objectContaining({ headers: { 'X-Internal-Secret': 'test-internal-secret' } }),
+      expect.objectContaining({ headers: { Authorization: 'Bearer test-admin-token' } }),
     );
 
     const deniedReset = await nativeFetch(`${base}/api/config/whatsapp-setup`, {
@@ -72,7 +73,11 @@ describe('WhatsApp setup endpoint production JavaScript runtime', () => {
     expect(await reset.json()).toMatchObject({ ok: true, regenerating: true, image: null });
     expect(botFetch).toHaveBeenLastCalledWith(
       'http://bot.example.invalid/bot/qr/regenerate',
-      expect.objectContaining({ method: 'POST', headers: { 'X-Internal-Secret': 'test-internal-secret' } }),
+      expect.objectContaining({
+        method: 'POST',
+        headers: { Authorization: 'Bearer test-admin-token', 'Content-Type': 'application/json' },
+        body: '{}',
+      }),
     );
   });
 });

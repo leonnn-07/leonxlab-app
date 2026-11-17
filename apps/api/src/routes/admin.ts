@@ -14,6 +14,7 @@ import { orderService } from '../services/orderService.js';
 import { entitlementService } from '../services/entitlementService.js';
 import { DownloadError, appDownloadService } from '../services/appDownloadService.js';
 import { createOrganization, normalizeOrganizationPhone } from '../services/organizationService.js';
+import { requestWaGateway, WaGatewayError } from '../services/waGatewayClient.js';
 
 export const adminRoutes = Router();
 
@@ -90,12 +91,11 @@ adminRoutes.post('/keepalive', asyncRoute(async (_req, res) => {
 /** WhatsApp pairing QR — admin only (whoever scans it controls the bot number). */
 adminRoutes.get('/bot/qr', asyncRoute(async (_req, res) => {
   try {
-    const response = await fetch(`${config.botBaseUrl}/bot/qr`, { headers: { 'X-Internal-Secret': config.internalApiSecret }, signal: AbortSignal.timeout(5000) });
-    if (response.status === 204) return res.status(204).end();
-    const body = await response.json() as { qr?: string; ready?: boolean };
-    return res.status(response.status).json({ ...body, image: body.qr ? await qrDataUrl(body.qr) : null });
-  } catch {
-    return res.status(503).json({ ok: false, message: 'Bot tidak merespons' });
+    const body = await requestWaGateway<{ qr?: string; ready?: boolean }>('/bot/qr', { admin: true, timeoutMs: 5000 });
+    return res.json({ ...body, image: body.qr ? await qrDataUrl(body.qr) : null });
+  } catch (error) {
+    const status = error instanceof WaGatewayError ? error.status || 503 : 503;
+    return res.status(status).json({ ok: false, message: 'WhatsApp sedang tidak tersedia.' });
   }
 }));
 

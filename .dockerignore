@@ -1,0 +1,12 @@
+.git
+.env
+.ENV
+.env.*
+!.env.example
+**/node_modules
+**/.wa-session
+**/.wwebjs_auth
+**/*.db
+**/*.sqlite
+**/dist
+**/coverage

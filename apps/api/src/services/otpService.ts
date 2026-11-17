@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
-import { getDb, type Db } from '@database/connection';
-import { config } from '../config.js';
+import { getDb, type Db } from '../../../../packages/database/src/connection.js';
+import { otpConfig } from './otpConfig.js';
 import { makeDynamicQris } from './qrService.js';
 
 /**
@@ -250,9 +250,9 @@ async function deliverWhatsApp(phone: string, code: string, template?: string | 
         .replace(/\{\{\s*minutes\s*\}\}/g, String(OTP_LIMITS.otpTtlMinutes));
     for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-            const response = await fetch(`${config.botBaseUrl}/api/send-otp`, {
+            const response = await fetch(`${otpConfig.gatewayUrl}/api/send-otp`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': config.internalApiSecret },
+                headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': otpConfig.internalApiSecret },
                 body: JSON.stringify({ phone, otp: code, text }),
                 signal: AbortSignal.timeout(15_000),
             });
@@ -339,7 +339,7 @@ export const otpService = {
             `INSERT INTO otp_accounts (id, accountId, name, phone, email, apiKey, apiKeyLast4, status, testMode, balance, currency,
              discountPercent, totalSent, createdAt, updatedAt)
              VALUES (?, 'otp_leonxlab', 'LeonXLab', ?, 'support@leonxlab.app', ?, ?, 'active', 0, ?, 'IDR', 0, 0, ?, ?)`,
-            [randomUUID(), normalizePhone(config.ownerNumber), newApiKey(), 'plat', OTP_LIMITS.signupBonus, now, now],
+            [randomUUID(), normalizePhone(otpConfig.ownerNumber), newApiKey(), 'plat', OTP_LIMITS.signupBonus, now, now],
         );
         await db.run('INSERT INTO audit_logs (id, actor, action, entity, entityId, timestamp, metadata) VALUES (?, ?, ?, ?, ?, ?, ?)',
             [randomUUID(), 'system', 'OTP_PLATFORM_ACCOUNT_CREATED', 'otp_account', 'otp_leonxlab', now, '{}']);
@@ -531,7 +531,7 @@ export const otpService = {
         const totalAmount = amount + uniqueCode;
         let qrisPayload: string;
         try {
-            qrisPayload = makeDynamicQris(totalAmount, config.qrisString);
+            qrisPayload = makeDynamicQris(totalAmount, otpConfig.qrisString);
         } catch (error) {
             throw new OtpError(`QRIS belum tersedia: ${error instanceof Error ? error.message : 'payload tidak valid'}`, 503, 'qris_unavailable');
         }

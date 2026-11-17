@@ -84,6 +84,7 @@ describe('admin auth guard', () => {
                 body: JSON.stringify({ name: 'Noel', phone, otp: registerOtpData.otp }),
             });
             expect(registerResponse.status).toBe(200);
+            await getDb().run('UPDATE auth_otp_cooldowns SET lastSentAt = ? WHERE phone = ?', [new Date(Date.now() - 60_001).toISOString(), phone]);
             const loginOtpResponse = await fetch(`http://127.0.0.1:${port}/api/auth/request-otp`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -109,6 +110,60 @@ describe('admin auth guard', () => {
             await new Promise((resolve) => server.close(resolve));
         }
     });
+    it('enforces progressive OTP resend cooldowns per phone', async () => {
+        const originalFetch = global.fetch;
+        global.fetch = vi.fn(async (url, init) => {
+            if (String(url).includes('/api/send-otp')) {
+                return { ok: true, status: 200, json: async () => ({ ok: true, message: 'OTP berhasil dikirim via WhatsApp Web.' }) };
+            }
+            return originalFetch(url, init);
+        });
+        const { authService } = await import('../services/authService.js');
+        const phone = `+628${String(Math.floor(100000000 + Math.random() * 900000000)).padStart(9, '0')}`;
+        const setSentAgo = async (milliseconds) => getDb().run('UPDATE auth_otp_cooldowns SET lastSentAt = ? WHERE phone = ?', [new Date(Date.now() - milliseconds).toISOString(), phone]);
+        const app = express();
+        app.use(express.json());
+        app.use('/api/auth', (await import('./auth.js')).authRoutes);
+        const server = app.listen(0);
+        const base = `http://127.0.0.1:${server.address().port}`;
+        try {
+            const routePhone = `+628${String(Math.floor(100000000 + Math.random() * 900000000)).padStart(9, '0')}`;
+            const firstResponse = await fetch(`${base}/api/auth/request-otp`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: routePhone }),
+            });
+            expect(firstResponse.status).toBe(200);
+            expect((await firstResponse.json()).resendAfterSeconds).toBe(60);
+            const blockedResponse = await fetch(`${base}/api/auth/request-otp`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: routePhone }),
+            });
+            expect(blockedResponse.status).toBe(429);
+            expect(Number(blockedResponse.headers.get('retry-after'))).toBeGreaterThan(0);
+        }
+        finally {
+            await new Promise((resolve) => server.close(resolve));
+        }
+        try {
+            const first = await authService.requestOtp({ phone });
+            expect(first).toMatchObject({ ok: true, resendAfterSeconds: 60 });
+            const tooSoonPhone = `0${phone.slice(3)}`;
+            const tooSoon = await authService.requestOtp({ phone: tooSoonPhone });
+            expect(tooSoon).toMatchObject({ ok: false, status: 429 });
+            expect(tooSoon.retryAfterSeconds).toBeGreaterThan(0);
+            expect(tooSoon.retryAfterSeconds).toBeLessThanOrEqual(60);
+            await setSentAgo(60_001);
+            const second = await authService.requestOtp({ phone });
+            expect(second).toMatchObject({ ok: true, resendAfterSeconds: 180 });
+            await setSentAgo(180_001);
+            const third = await authService.requestOtp({ phone });
+            expect(third).toMatchObject({ ok: true, resendAfterSeconds: 300 });
+            await setSentAgo(300_001);
+            const fourth = await authService.requestOtp({ phone });
+            expect(fourth).toMatchObject({ ok: true, resendAfterSeconds: 300 });
+        }
+        finally {
+            global.fetch = originalFetch;
+        }
+    });
     it('fails cleanly when WhatsApp delivery is rejected', async () => {
         const originalFetch = global.fetch;
         const originalBotBase = process.env.BOT_API_BASE_URL;
@@ -123,6 +178,9 @@ describe('admin auth guard', () => {
             const result = await authService.requestOtp({ phone: '+6285921352007' });
             expect(result.ok).toBe(false);
             expect(result.message.toLowerCase()).toContain('mengirim');
+            const cooldown = await getDb().get('SELECT sendCount, pendingAt FROM auth_otp_cooldowns WHERE phone = ?', ['+6285921352007']);
+            expect(cooldown.sendCount).toBe(0);
+            expect(cooldown.pendingAt).toBeNull();
         }
         finally {
             global.fetch = originalFetch;
@@ -145,11 +203,11 @@ describe('admin auth guard', () => {
         }));
         try {
             const { authService } = await import('../services/authService.js');
-            const result = await authService.requestOtp({ phone: '+6285921352007' });
+            const result = await authService.requestOtp({ phone: '+6285921352008' });
             expect(result.ok).toBe(true);
             expect(result.otp).toBeUndefined();
             process.env.SHOW_DEV_OTP = 'true';
-            const devResult = await authService.requestOtp({ phone: '+6285921352007' });
+            const devResult = await authService.requestOtp({ phone: '+6285921352009' });
             expect(devResult.ok).toBe(true);
             expect(devResult.otp).toMatch(/^\d{6}$/);
         }

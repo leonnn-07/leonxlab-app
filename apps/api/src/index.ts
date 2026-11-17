@@ -20,10 +20,11 @@ import { dx3Routes } from './routes/dx3.js';
 import { licenseManagerRoutes } from './routes/licenseManager.js';
 import { lxpayRoutes } from './routes/lxpay.js';
 import { releaseHubRoutes } from './routes/releaseHub.js';
-import { otpRoutes } from './routes/otp.js';
 import { organizationRoutes } from './routes/organizations.js';
 import { pingOwnerRoutes } from './routes/pingOwner.js';
 import { getStatus } from './services/statusService.js';
+import { requestWaGateway } from './services/waGatewayClient.js';
+import { proxyOtpRequest } from './services/otpGatewayProxy.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
 import { localPublicDir } from './services/storageService.js';
@@ -134,6 +135,18 @@ export function createApp() {
     res.setHeader('Cache-Control', 'no-store');
     res.json(await getStatus());
   });
+  app.get('/bot/status', async (_req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+      const status = await requestWaGateway<{ ready?: boolean; [key: string]: unknown }>('/bot/status', { timeoutMs: 4000 });
+      res.json({
+        ...status,
+        ...(!status.ready ? { message: 'WhatsApp sedang tidak tersedia.' } : {}),
+      });
+    } catch {
+      res.status(503).json({ ok: false, ready: false, pairing: false, message: 'WhatsApp sedang tidak tersedia.' });
+    }
+  });
   app.use('/api/ping-owner', pingOwnerRoutes);
   app.get(['/api', '/api/'], (_req, res) => res.json(API_INDEX));
   app.use('/api/auth', authRoutes);
@@ -155,9 +168,7 @@ export function createApp() {
   app.use('/api/config', configRoutes);
   app.get(['/api/lxpay', '/api/lxpay/v1'], (_req, res) => res.json(API_INDEX.apis.lxpay));
   app.use('/api/lxpay', lxpayRoutes);
-  // LxOTP: OTP deliveries against a prepaid balance.
-  app.get(['/api/otp', '/api/otp/v1'], (_req, res) => res.json(API_INDEX.apis.otp));
-  app.use('/api/otp', otpRoutes);
+  app.use('/api/otp', (req, res) => { void proxyOtpRequest(req, res); });
   // Local fallback for public media when Supabase Storage is not configured (development).
   app.use('/api/media', express.static(localPublicDir, { fallthrough: false, maxAge: '7d', dotfiles: 'deny', index: false }));
   // Legacy upload URLs now go through the access-checked proof endpoint.

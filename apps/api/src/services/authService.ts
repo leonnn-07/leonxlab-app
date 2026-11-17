@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { getDb } from '@database/connection';
 import { config } from '../config.js';
+import { requestWaGateway } from './waGatewayClient.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWNS_MS = [60_000, 3 * 60_000, 5 * 60_000];
@@ -29,43 +30,20 @@ const isValidOtpTarget = (phone: string) => {
 };
 
 async function sendOtpViaWhatsApp(phone: string, otp: string) {
-  const baseUrl = process.env.BOT_API_BASE_URL || process.env.BOT_BASE_URL || 'http://127.0.0.1:4002';
-
   try {
-    const response = await fetch(`${baseUrl}/api/send-otp`, {
+    const payload = await requestWaGateway<{ ok?: boolean; message?: string }>('/api/send-otp', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': config.internalApiSecret },
-      body: JSON.stringify({
+      body: {
         phone,
         otp,
-      }),
+      },
+      timeoutMs: 10_000,
     });
-
-    const rawText = typeof response.text === 'function' ? await response.text().catch(() => '') : '';
-    let payload: { ok?: boolean; message?: string } = {};
-
-    if (rawText) {
-      try {
-        payload = JSON.parse(rawText);
-      } catch {
-        payload = {
-          ok: false,
-          message: `Bot WhatsApp mengembalikan respons yang tidak valid: ${rawText.slice(0, 200)}`,
-        };
-      }
-    } else if (typeof response.json === 'function') {
-      try {
-        payload = await response.json();
-      } catch {
-        payload = {};
-      }
-    }
-
-    if (!response.ok || !payload.ok) {
+    if (!payload.ok) {
       return {
         ok: false,
-        status: response.status || 503,
-        message: payload.message || 'Gagal mengirim OTP via WhatsApp Web.',
+        status: 503,
+        message: payload.message || 'WhatsApp sedang tidak tersedia.',
       };
     }
 
@@ -74,7 +52,7 @@ async function sendOtpViaWhatsApp(phone: string, otp: string) {
     return {
       ok: false,
       status: 503,
-      message: error instanceof Error ? error.message : 'Gagal menghubungi bot WhatsApp Web.',
+      message: error instanceof Error ? error.message : 'WhatsApp sedang tidak tersedia.',
     };
   }
 }

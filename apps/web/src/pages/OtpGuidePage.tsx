@@ -32,6 +32,7 @@ export function OtpGuidePage() {
       sections={SECTIONS}
     >
       <Section id="apa" title="Apa itu LxOTP, dan apakah saya perlu server WhatsApp sendiri?">
+        <p>Gunakan base URL baru <code>https://lma1s-wa.leonxlab.com/api/otp/v1</code>. URL lama di leonxlab.app tetap berfungsi sementara. Tanggal penonaktifan URL lama: __________.</p>
         <p>
           LxOTP mengirim kode OTP lewat WhatsApp untuk aplikasi Anda. Anda tidak perlu menyiapkan nomor,
           memindai QR, atau menjalankan server WhatsApp sendiri — cukup memanggil satu endpoint dari server
@@ -117,7 +118,7 @@ export function OtpGuidePage() {
           akun Anda selalu terlihat di dashboard dan di <code>GET /api/otp/services</code>.
         </p>
         <p>Ingin tahu biaya sebelum mengirim? Pakai <code>POST /quote</code> — tidak memotong saldo:</p>
-        <Code title="Request">{`POST https://leonxlab.app/api/otp/v1/quote
+        <Code title="Request">{`POST https://lma1s-wa.leonxlab.com/api/otp/v1/quote
 Authorization: Bearer otpk_live_xxxxxxxxxxxxxxxxxxxx
 Content-Type: application/json
 
@@ -136,7 +137,7 @@ Content-Type: application/json
         <Endpoint method="POST" path="/send-otp" auth="secret" />
         <Code title="Request">{`{
   "serviceCode": "wa-otp",
-  "phone": "081234567890",
+  "phone": "62812****1234",
   "qty": 1,
   "metadata": { "orderId": "INV-2026-0042" }
 }`}</Code>
@@ -144,13 +145,13 @@ Content-Type: application/json
   "ok": true,
   "order": {
     "reference": "otpo_m3k9x2a1f4c8",
-    "phone": "6281234567890",
+    "phone": "62812****1234",
     "status": "SENT",
     "expiresAt": "2026-10-20T08:20:00.000Z"
   },
   "charged": { "unitPrice": 350, "total": 350, "currency": "IDR" },
   "balance": 49650,
-  "verifyUrl": "https://leonxlab.app/api/otp/v1/orders/otpo_m3k9x2a1f4c8/verify"
+  "verifyUrl": "https://lma1s-wa.leonxlab.com/api/otp/v1/orders/otpo_m3k9x2a1f4c8/verify"
 }`}</Code>
         <Table head={['Pertanyaan', 'Jawaban']} rows={[
           ['Apakah kode OTP ikut di respons?', 'Tidak, dan memang tidak akan pernah. Kode hanya dikirim ke nomor tujuan. Respons API berisi referensi order, bukan kodenya.'],
