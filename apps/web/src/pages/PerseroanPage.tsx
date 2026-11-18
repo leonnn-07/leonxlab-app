@@ -58,13 +58,15 @@ export function PerseroanPage() {
         </section>
 
         <section className="card mt-8 p-5">
-          <h2 className="text-base font-semibold">Pengurus dan kontak</h2>
+          <h2 className="text-base font-semibold">Manajemen</h2>
           <dl className="mt-4 divide-y divide-[color:var(--line)]">
             <div className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[200px_1fr] sm:gap-4">
               <dt className="text-[13px] text-[color:var(--ink-2)]">Pendiri dan direktur</dt>
-              <dd className="text-[13px] font-medium">
-                Manurung Leonard Togi · <a className="link" href="mailto:leonard.manurung@leonxlab.com">leonard.manurung@leonxlab.com</a>
-              </dd>
+              <dd className="text-[13px] font-medium">Manurung Leonard Togi</dd>
+            </div>
+            <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
+              <dt className="text-[13px] text-[color:var(--ink-2)]">Email pendiri dan direktur</dt>
+              <dd className="text-[13px]"><a className="link" href="mailto:leonard.manurung@leonxlab.com">leonard.manurung@leonxlab.com</a></dd>
             </div>
             <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
               <dt className="text-[13px] text-[color:var(--ink-2)]">Email perusahaan</dt>
