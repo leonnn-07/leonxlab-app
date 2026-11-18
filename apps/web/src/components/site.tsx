@@ -239,7 +239,7 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const { csWhatsapp } = useSiteConfig();
-  const columns: { title: string; links: { href: string; label: string; external?: boolean }[] }[] = [
+  const columns: { title: string; links: { href: string; label: string; detail?: string; external?: boolean }[] }[] = [
     { title: 'Produk', links: [
       { href: '/store?kategori=aplikasi', label: 'Aplikasi' },
       { href: '/store?kategori=lisensi', label: 'Lisensi Fabiola' },
@@ -257,7 +257,7 @@ export function SiteFooter() {
     { title: 'Dukungan', links: [
       { href: '/orders', label: 'Lacak pesanan' },
       { href: '/account', label: 'Akun & lisensi' },
-      { href: `https://wa.me/${csWhatsapp}`, label: `WhatsApp CS ${localPhone(csWhatsapp)}`, external: true },
+      { href: `https://wa.me/${csWhatsapp}`, label: 'WhatsApp CS', detail: localPhone(csWhatsapp), external: true },
       { href: '/input', label: 'Fabiola Input App' },
     ] },
     { title: 'Kontak', links: [
@@ -294,7 +294,10 @@ export function SiteFooter() {
             <ul className="mt-4 space-y-2.5 text-[13px] text-[color:var(--ink-2)]">
               {column.links.map((link) => (
                 <li key={link.href}>
-                  <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
+                  <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>
+                    <span className={link.detail ? 'block' : undefined}>{link.label}</span>
+                    {link.detail && <span className="block">{link.detail}</span>}
+                  </a>
                 </li>
               ))}
             </ul>
