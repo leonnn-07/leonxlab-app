@@ -62,27 +62,37 @@ export function PerseroanPage() {
         </section>
 
         <section className="card mt-8 p-5">
-          <h2 className="text-base font-semibold">Pendiri dan direktur</h2>
-          <dl className="mt-4 divide-y divide-[color:var(--line)]">
-            <div className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[200px_1fr] sm:gap-4">
-              <dt className="text-[13px] text-[color:var(--ink-2)]">Nama</dt>
-              <dd className="text-[13px] font-medium">Manurung Leonard Togi</dd>
-            </div>
-            <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
-              <dt className="text-[13px] text-[color:var(--ink-2)]">Email</dt>
-              <dd className="text-[13px]"><a className="link" href="mailto:leonard.manurung@leonxlab.com">leonard.manurung@leonxlab.com</a></dd>
-            </div>
-          </dl>
-        </section>
-
-        <section className="card mt-8 p-5">
-          <h2 className="text-base font-semibold">Perusahaan</h2>
-          <dl className="mt-4 divide-y divide-[color:var(--line)]">
-            <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
-              <dt className="text-[13px] text-[color:var(--ink-2)]">Kontak bisnis</dt>
-              <dd className="text-[13px]"><a className="link" href="mailto:business@leonxlab.com">business@leonxlab.com</a></dd>
-            </div>
-          </dl>
+          <h2 className="text-base font-semibold">Manajemen</h2>
+          <div className="mt-4">
+            <h3 className="text-sm font-semibold">Pendiri dan Direktur</h3>
+            <dl className="mt-2 divide-y divide-[color:var(--line)]">
+              <div className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[200px_1fr] sm:gap-4">
+                <dt className="text-[13px] text-[color:var(--ink-2)]">Nama</dt>
+                <dd className="text-[13px] font-medium">Manurung Leonard Togi</dd>
+              </div>
+              <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
+                <dt className="text-[13px] text-[color:var(--ink-2)]">Email</dt>
+                <dd className="text-[13px]"><a className="link" href="mailto:leonard.manurung@leonxlab.com">leonard.manurung@leonxlab.com</a></dd>
+              </div>
+            </dl>
+          </div>
+          <div className="mt-5 border-t border-[color:var(--line)] pt-4">
+            <h3 className="text-sm font-semibold">Kontak</h3>
+            <dl className="mt-2 divide-y divide-[color:var(--line)]">
+              <div className="grid gap-1 py-3 first:pt-0 sm:grid-cols-[200px_1fr] sm:gap-4">
+                <dt className="text-[13px] text-[color:var(--ink-2)]">Bisnis &amp; Kerjasama</dt>
+                <dd className="text-[13px]"><a className="link" href="mailto:business@leonxlab.com">business@leonxlab.com</a></dd>
+              </div>
+              <div className="grid gap-1 py-3 sm:grid-cols-[200px_1fr] sm:gap-4">
+                <dt className="text-[13px] text-[color:var(--ink-2)]">Dukungan Klien &amp; Mitra</dt>
+                <dd className="text-[13px]"><a className="link" href="mailto:support@leonxlab.com">support@leonxlab.com</a></dd>
+              </div>
+              <div className="grid gap-1 py-3 last:pb-0 sm:grid-cols-[200px_1fr] sm:gap-4">
+                <dt className="text-[13px] text-[color:var(--ink-2)]">Layanan Pelanggan</dt>
+                <dd className="text-[13px]"><a className="link" href="mailto:support@leonxlab.app">support@leonxlab.app</a></dd>
+              </div>
+            </dl>
+          </div>
         </section>
       </div>
     </SiteLayout>
