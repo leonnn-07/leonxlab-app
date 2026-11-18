@@ -20,6 +20,7 @@ import { OtpPortal } from './pages/OtpPortal';
 import { OtpDocsPage } from './pages/OtpDocsPage';
 import { OtpGuidePage } from './pages/OtpGuidePage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
+import { PerseroanPage } from './pages/PerseroanPage';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -33,6 +34,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/checkout" element={<Navigate to="/store" replace />} />
         <Route path="/account" element={<AccountPage />} />
         <Route path="/organizations" element={<OrganizationsPage />} />
+        <Route path="/perseroan" element={<PerseroanPage />} />
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/admin" element={<AdminDashboardPage />} />

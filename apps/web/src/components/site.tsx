@@ -200,7 +200,10 @@ export function SiteHeader() {
       <div className="container-page flex h-14 items-center gap-4">
         <a href="/" className="flex shrink-0 items-center gap-2.5">
           <img src="/logo.png" alt="" width={28} height={28} className="rounded-md" />
-          <span className="text-[15px] font-semibold">LeonXLab</span>
+          <span className="flex flex-col leading-none">
+            <span className="text-[15px] font-semibold">LeonXLab</span>
+            <span className="mt-0.5 text-[9px] font-medium tracking-wide text-[color:var(--ink-2)]">PT LUMINOUS LEON LABS</span>
+          </span>
         </a>
         <nav className="ml-2 hidden items-center gap-0.5 lg:flex">
           {NAV.map((item) => item.href === '/docs'
@@ -269,6 +272,12 @@ export function SiteFooter() {
           <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
             Aplikasi untuk acara dan layanan developer: lisensi, update, dan distribusi installer.
           </p>
+          <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
+            LeonXLab adalah merek PT LUMINOUS LEON LABS, perseroan perorangan.
+          </p>
+          <a href="/perseroan" className="mt-2 inline-block text-[13px] text-[color:var(--accent)] hover:underline">
+            Informasi perseroan
+          </a>
         </div>
         {columns.map((column) => (
           <div key={column.title}>
@@ -285,7 +294,7 @@ export function SiteFooter() {
       </div>
       <div className="border-t border-[color:var(--line-strong)]/60">
         <div className="container-page flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[color:var(--ink-2)]">
-          <span>© {new Date().getFullYear()} LeonXLab. Hak cipta dilindungi undang-undang.</span>
+          <span>© {new Date().getFullYear()} PT LUMINOUS LEON LABS · LeonXLab adalah merek kami.</span>
           <span>Indonesia · Rupiah (IDR)</span>
         </div>
       </div>
