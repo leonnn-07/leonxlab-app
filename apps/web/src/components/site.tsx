@@ -239,7 +239,7 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const { csWhatsapp } = useSiteConfig();
-  const columns: { title: string; links: { href: string; label: string; external?: boolean }[] }[] = [
+  const columns: { title: string; links: { href: string; label: string; external?: boolean; email?: string }[] }[] = [
     { title: 'Produk', links: [
       { href: '/store?kategori=aplikasi', label: 'Aplikasi' },
       { href: '/store?kategori=lisensi', label: 'Lisensi Fabiola' },
@@ -260,6 +260,11 @@ export function SiteFooter() {
       { href: `https://wa.me/${csWhatsapp}`, label: `WhatsApp CS ${localPhone(csWhatsapp)}`, external: true },
       { href: '/input', label: 'Fabiola Input App' },
     ] },
+    { title: 'Kontak', links: [
+      { href: 'mailto:business@leonxlab.com', label: 'Bisnis & Kerjasama', email: 'business@leonxlab.com' },
+      { href: 'mailto:support@leonxlab.com', label: 'Dukungan Klien & Mitra', email: 'support@leonxlab.com' },
+      { href: 'mailto:support@leonxlab.app', label: 'Layanan Pelanggan', email: 'support@leonxlab.app' },
+    ] },
     { title: 'Legal', links: [
       { href: '/kebijakan-privasi', label: 'Kebijakan Privasi' },
       { href: '/syarat-ketentuan', label: 'Syarat dan Ketentuan' },
@@ -270,8 +275,8 @@ export function SiteFooter() {
   ];
   return (
     <footer className="mt-16 border-t border-[color:var(--line-strong)] bg-[#f7f7f7]">
-      <div className="container-page grid grid-cols-2 gap-x-8 gap-y-9 py-10 sm:gap-y-10 md:grid-cols-[minmax(230px,1.35fr)_repeat(4,minmax(0,1fr))] md:gap-x-6 md:py-12">
-        <div className="col-span-2 max-w-sm md:col-span-1">
+      <div className="container-page grid grid-cols-2 gap-x-8 gap-y-9 py-10 sm:grid-cols-3 sm:gap-y-10 xl:grid-cols-[minmax(230px,1.35fr)_repeat(5,minmax(0,1fr))] xl:gap-x-6 xl:py-12">
+        <div className="col-span-2 max-w-sm sm:col-span-2 xl:col-span-1">
           <a href="/" className="flex items-center gap-2.5">
             <img src="/logo.png" alt="" width={32} height={32} className="rounded-md" />
             <span className="flex flex-col leading-none">
@@ -289,7 +294,14 @@ export function SiteFooter() {
             <ul className="mt-4 space-y-2.5 text-[13px] text-[color:var(--ink-2)]">
               {column.links.map((link) => (
                 <li key={link.href}>
-                  <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
+                  {link.email ? (
+                    <>
+                      <span className="block">{link.label}</span>
+                      <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline">{link.email}</a>
+                    </>
+                  ) : (
+                    <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
+                  )}
                 </li>
               ))}
             </ul>
