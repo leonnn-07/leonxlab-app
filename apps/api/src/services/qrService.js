@@ -1,5 +1,4 @@
 import QRCode from 'qrcode';
-import { config } from '../config.js';
 function crc16(value) {
     let crc = 0xffff;
     for (const char of value) {
@@ -10,7 +9,7 @@ function crc16(value) {
     return crc.toString(16).toUpperCase().padStart(4, '0');
 }
 /** Turns the merchant's static GoPay QRIS into a dynamic QRIS with a fixed amount (tag 54). */
-export function makeDynamicQris(amount, baseQris = config.qrisString) {
+export function makeDynamicQris(amount, baseQris = process.env.QRIS_STRING || process.env.VITE_QRIS_STRING || '') {
     const withoutCrc = baseQris.replace(/6304[0-9A-F]{4}$/i, '');
     const dynamicBase = withoutCrc.replace('010211', '010212');
     const amountText = String(Math.round(amount));

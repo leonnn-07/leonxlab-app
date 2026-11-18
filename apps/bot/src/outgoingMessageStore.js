@@ -48,6 +48,10 @@ export function createOutgoingMessageStore({ kv, maxEntries = DEFAULT_MAX_ENTRIE
       const found = await kv.getMany([kvKey(id)]);
       const entry = decodeEntry(found.get(kvKey(id)));
       if (entry) {
+        if (!Number.isFinite(Number(entry.savedAt)) || now() - Number(entry.savedAt) > ttlMs) {
+          await kv.setMany([[kvKey(id), null]]);
+          return undefined;
+        }
         messages.set(id, entry);
         return entry.message;
       }

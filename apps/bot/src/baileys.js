@@ -1,11 +1,14 @@
 import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import dotenv from 'dotenv';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import qrcodeTerminal from 'qrcode-terminal';
 import QRCode from 'qrcode';
 import NodeCache from 'node-cache';
 import makeWASocket, { DisconnectReason, downloadMediaMessage, makeCacheableSignalKeyStore } from '@whiskeysockets/baileys';
+import { otpRoutes } from '../../api/src/routes/otp.js';
 import { buildOwnerNotification, parseApprovalCommand } from './approvalFlow.js';
 import { TICKETS_KEY, createAuthKv, useKvAuthState } from './authStore.js';
 import { createOutgoingMessageStore } from './outgoingMessageStore.js';
@@ -15,6 +18,8 @@ import { CONNECTION_REPLACED_EXIT_CODE, disconnectAction, reconnectDelay } from 
 import { createRateLimitedSendQueue } from './writeQueue.js';
 import pino from 'pino';
 import { createSafeBaileysLogger, installSafeConsoleLogging, jidType } from './safeLogging.js';
+import { createGatewayHealthRouter } from './gatewayHealth.js';
+import { createTokenGuard } from './tokenAuth.js';
 
 installSafeConsoleLogging();
 
@@ -32,22 +37,34 @@ installSafeConsoleLogging();
 dotenv.config({ path: process.env.ROOT_ENV_FILE || undefined });
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(helmet({ contentSecurityPolicy: false }));
+const allowedOrigins = new Set(String(process.env.ALLOWED_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean));
+app.use(cors({
+  origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
+  credentials: true,
+}));
+app.use(express.json({ limit: '8mb' }));
+app.use(cookieParser());
 
-const port = Number(process.env.PORT || 4002);
-const apiBase = process.env.API_BASE || 'http://127.0.0.1:3002';
-const internalSecret = process.env.INTERNAL_API_SECRET || '';
+const port = Number(process.env.PORT || 3000);
+const apiBase = process.env.MAIN_API_URL || process.env.API_BASE || 'https://leonxlab.app';
+const internalSecret = process.env.WA_GATEWAY_TOKEN || process.env.INTERNAL_API_SECRET || '';
+const adminToken = process.env.ADMIN_TOKEN || '';
+app.use(createGatewayHealthRouter(() => ({ ready, connectionState })));
 const ownerNumber = String(process.env.OWNER_NUMBER || '').replace(/\D/g, '');
 const ownerJid = process.env.OWNER_JID || (ownerNumber ? `${ownerNumber}@s.whatsapp.net` : '');
 const ownerLid = String(process.env.OWNER_LID || '').trim();
-const authDir = process.env.WA_SESSION_DIR || join(process.cwd(), '.wwebjs_auth', 'owner-session-baileys');
+const authDir = process.env.WA_AUTH_DIR || process.env.WA_SESSION_DIR || join(process.cwd(), '.wa-session');
 // Session + tickets: Supabase in production so pairing survives restarts, else authDir.
 const authKv = createAuthKv(process.env, authDir);
 const sessionLease = authKv.kind === 'supabase'
   ? createSupabaseSessionLease({
     client: authKv.client,
     sessionId: authKv.sessionId,
-    lockedBy: `${process.env.DYNO || 'local'}:${randomUUID()}`,
+    lockedBy: `${process.env.WA_INSTANCE_ID || 'local'}:${randomUUID()}`,
+    ttlSeconds: Number(process.env.WA_LEASE_TTL_SECONDS || 30),
   })
   : createLocalSessionLease();
 
@@ -69,9 +86,12 @@ let shutdownPromise = null;
 let httpServer;
 const messageCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60, useClones: false });
 const msgRetryCounterCache = new NodeCache({ stdTTL: 60 * 60, checkperiod: 10 * 60 });
-const baileysLogger = createSafeBaileysLogger(pino({ level: 'warn' }));
-const outgoingMessages = createOutgoingMessageStore({ kv: authKv });
-const sendQueue = createRateLimitedSendQueue();
+const baileysLogger = createSafeBaileysLogger(pino({ level: process.env.LOG_LEVEL || 'warn' }));
+const outgoingMessages = createOutgoingMessageStore({
+  kv: authKv,
+  ttlMs: Number(process.env.MESSAGE_RETENTION_DAYS || 7) * 24 * 60 * 60 * 1000,
+});
+const sendQueue = createRateLimitedSendQueue({ spacingMs: Number(process.env.SEND_DELAY_MS || 1000) });
 const uploadIncomingMedia = createIncomingMediaToR2({
   downloadMediaMessage,
   reuploadRequest: (...args) => sock.updateMediaMessage(...args),
@@ -136,7 +156,7 @@ async function loadTickets() {
     for (const [id, value] of Object.entries(data.tickets || {})) tickets.set(id, value);
     for (const [key, id] of Object.entries(data.forwarded || {})) forwardedKeys.set(key, id);
   } catch (error) {
-    console.error('[bot] cannot load tickets:', error.message);
+    console.error('[bot] cannot load tickets', { errorName: error?.name || 'Error' });
   }
 }
 
@@ -154,7 +174,7 @@ function saveTickets() {
     const keep = new Set(entries.map(([id]) => id));
     const forwarded = Object.fromEntries([...forwardedKeys.entries()].filter(([, id]) => keep.has(id)).slice(-1000));
     await authKv.setMany([[TICKETS_KEY, JSON.stringify({ tickets: Object.fromEntries(entries), forwarded })]]);
-  }).catch((error) => console.error('[bot] cannot persist tickets:', error.message));
+  }).catch((error) => console.error('[bot] cannot persist tickets', { errorName: error?.name || 'Error' }));
 }
 
 function ticketFor(jid, name, phone = '') {
@@ -189,7 +209,7 @@ async function acknowledge(id, jid, name) {
     '',
     `Cek status pesanan & lisensi: ${siteUrl}/orders`,
     `Status layanan: ${siteUrl}/status`,
-  ].join('\n') }).catch((error) => console.error('[bot] auto-reply failed:', error.message));
+  ].join('\n') }).catch((error) => console.error('[bot] auto-reply failed', { errorName: error?.name || 'Error' }));
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -233,10 +253,8 @@ function displayNumber(jid, phoneJid = '') {
   return String(source).endsWith('@s.whatsapp.net') ? `+${user}` : `${user} (ID WhatsApp)`;
 }
 
-function requireInternal(req, res, next) {
-  if (!internalSecret || req.get('x-internal-secret') !== internalSecret) return res.status(403).json({ ok: false, message: 'Forbidden' });
-  return next();
-}
+const requireInternal = createTokenGuard(internalSecret, { allowInternalHeader: true });
+const requireAdminToken = createTokenGuard(adminToken);
 
 async function apiRequest(path, options = {}) {
   const response = await fetch(`${apiBase}${path}`, {
@@ -369,7 +387,7 @@ async function forwardCustomerMessage(message, content) {
     if (sent?.key?.id) forwardedKeys.set(sent.key.id, id);
     saveTickets();
   } catch (error) {
-    console.error('[bot] forward failed:', error.message);
+    console.error('[bot] forward failed', { errorName: error?.name || 'Error' });
     await sendMessage(ownerJid, { text: `📩 #${id} dari ${from} mengirim ${kind === 'image' ? 'gambar' : 'video'}, tetapi gagal diteruskan (${error.message}).` }).catch(() => undefined);
   }
 }
@@ -550,7 +568,7 @@ function scheduleReconnect(generation, immediateDelay) {
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
     if (generation !== socketGeneration) return;
-    connect().catch((error) => console.error('[bot] reconnect failed:', error.message));
+    connect().catch((error) => console.error('[bot] reconnect failed', { errorName: error?.name || 'Error' }));
   }, delay);
 }
 
@@ -567,7 +585,7 @@ async function connect() {
   } catch (error) {
     if (generation === socketGeneration) {
       connectionState = 'session-error';
-      lastConnectionError = error.message;
+      lastConnectionError = error?.name || 'Error';
     }
     throw error;
   }
@@ -596,7 +614,6 @@ async function connect() {
       latestQr = qr;
       connectionState = 'qr';
       lastConnectionError = null;
-      qrcodeTerminal.generate(qr, { small: true });
     }
     if (connection === 'open') {
       clearTimeout(reconnectTimer);
@@ -613,7 +630,7 @@ async function connect() {
       ready = false;
       latestQr = '';
       connectionState = 'closed';
-      lastConnectionError = lastDisconnect?.error?.message || null;
+      lastConnectionError = lastDisconnect?.error?.name || null;
       const code = lastDisconnect?.error?.output?.statusCode;
       const action = disconnectAction(code, DisconnectReason);
       if (sock === currentSock) sock = undefined;
@@ -668,7 +685,7 @@ async function connect() {
       try {
         await handleMessage(message);
       } catch (error) {
-        console.error('[bot] message handling failed:', error.message);
+        console.error('[bot] message handling failed', { errorName: error?.name || 'Error' });
       }
     }
   });
@@ -700,7 +717,7 @@ async function regenerateQr() {
     await connect();
   } catch (error) {
     connectionState = 'reset-failed';
-    lastConnectionError = error.message;
+    lastConnectionError = error?.name || 'Error';
     throw error;
   } finally {
     resetInProgress = false;
@@ -709,21 +726,30 @@ async function regenerateQr() {
 
 // ── HTTP ─────────────────────────────────────────────────────────────────────
 
-app.get('/bot/health', (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
-app.get('/bot/status', (_req, res) => res.json({ ok: true, ready, provider: 'baileys', connectedAt, pairing: Boolean(latestQr), connectionState }));
+app.get('/bot/health', requireInternal, (_req, res) => res.json({ ok: true, ready, provider: 'baileys' }));
+app.get('/bot/status', requireInternal, (_req, res) => res.json({
+  ok: true,
+  ready,
+  provider: 'baileys',
+  connectedAt,
+  pairing: Boolean(latestQr),
+  connectionState,
+}));
 
-app.get('/bot/qr', requireInternal, (_req, res) => res.json({ ok: true, ready, qr: latestQr || null, connectedAt, connectionState, lastConnectionError }));
-app.post('/bot/qr/regenerate', requireInternal, async (_req, res) => {
+app.use('/api/otp', otpRoutes);
+
+app.get('/bot/qr', requireAdminToken, (_req, res) => res.json({ ok: true, ready, qr: latestQr || null, connectedAt, connectionState, lastConnectionError }));
+app.post('/bot/qr/regenerate', requireAdminToken, async (_req, res) => {
   try {
     await regenerateQr();
     return res.status(202).json({ ok: true, regenerating: true });
   } catch (error) {
     const status = Number(error.status) || 500;
-    console.error('[bot] cannot regenerate WhatsApp QR:', error.message);
+    console.error('[bot] cannot regenerate WhatsApp QR', { errorName: error?.name || 'Error' });
     return res.status(status).json({ ok: false, message: error.message || 'Gagal membuat QR baru.' });
   }
 });
-app.get('/bot/qr.png', requireInternal, async (_req, res) => {
+app.get('/bot/qr.png', requireAdminToken, async (_req, res) => {
   if (!latestQr) return res.status(204).send();
   try {
     const image = await QRCode.toBuffer(latestQr, { type: 'png', width: 420, margin: 2 });
@@ -736,7 +762,7 @@ app.get('/bot/qr.png', requireInternal, async (_req, res) => {
 });
 
 app.post('/bot/notify-new-payment', requireInternal, async (req, res) => {
-  if (!ready || !ownerJid) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
+  if (!ready || !leaseHeld || !ownerJid) return res.status(503).json({ ok: false, message: 'gateway standby' });
   const { orderId, customerName, amount, proofUrl, productName, orderUrl } = req.body || {};
   try {
     const text = buildOwnerNotification({ orderId, customerName: customerName || 'Customer', amount: Number(amount || 0), proofUrl, productName, orderUrl });
@@ -748,7 +774,7 @@ app.post('/bot/notify-new-payment', requireInternal, async (req, res) => {
 });
 
 app.post('/bot/notify-license', requireInternal, async (req, res) => {
-  if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
+  if (!ready || !leaseHeld) return res.status(503).json({ ok: false, message: 'gateway standby' });
   const { orderId, waNumber, customerName, productName, compactCode, expiresAt, amount, provider, orderUrl, kind } = req.body || {};
   const amountText = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(amount || 0));
   const expiry = expiresAt ? new Date(expiresAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : 'Tanpa batas';
@@ -769,7 +795,7 @@ app.post('/bot/notify-license', requireInternal, async (req, res) => {
     }
   } catch (error) {
     results.customer = false;
-    console.error('[bot] license message to customer failed:', error.message);
+    console.error('[bot] license message to customer failed', { errorName: error?.name || 'Error' });
   }
   try {
     if (ownerJid) {
@@ -778,13 +804,13 @@ app.post('/bot/notify-license', requireInternal, async (req, res) => {
     }
   } catch (error) {
     results.owner = false;
-    console.error('[bot] owner notification failed:', error.message);
+    console.error('[bot] owner notification failed', { errorName: error?.name || 'Error' });
   }
   return res.json({ ok: true, ...results });
 });
 
 app.post('/bot/send', requireInternal, async (req, res) => {
-  if (!ready) return res.status(503).json({ ok: false, message: 'WhatsApp bot belum siap' });
+  if (!ready || !leaseHeld) return res.status(503).json({ ok: false, message: 'gateway standby' });
   try {
     await sendMessage(req.body.jid, { text: String(req.body.text || '') });
     return res.json({ ok: true });
@@ -794,7 +820,7 @@ app.post('/bot/send', requireInternal, async (req, res) => {
 });
 
 app.post('/api/send-otp', requireInternal, async (req, res) => {
-  if (!ready) return res.status(503).json({ ok: false, message: 'Layanan WhatsApp sedang tidak terhubung. Coba beberapa saat lagi.' });
+  if (!ready || !leaseHeld) return res.status(503).json({ ok: false, message: 'gateway standby' });
   const phone = String(req.body?.phone || '').replace(/\D/g, '');
   const otp = String(req.body?.otp || '').trim();
   if (!phone || !otp) return res.status(400).json({ ok: false, message: 'Nomor dan OTP wajib diisi' });
@@ -805,13 +831,13 @@ app.post('/api/send-otp', requireInternal, async (req, res) => {
     await sendMessage(toJid(phone), { text });
     return res.json({ ok: true, message: 'OTP terkirim via WhatsApp.' });
   } catch (error) {
-    console.error('[bot] OTP send failed:', error.message);
-    return res.status(500).json({ ok: false, message: error.message });
+    console.error('[bot] OTP send failed', { errorName: error?.name || 'Error' });
+    return res.status(500).json({ ok: false, message: 'WhatsApp message could not be sent.' });
   }
 });
 
-httpServer = app.listen(port, () => {
-  console.log(`Baileys bot service listening on http://localhost:${port} (session store: ${authKv.kind})`);
+httpServer = app.listen(port, '0.0.0.0', () => {
+  console.log(`WhatsApp gateway listening on port ${port} (session store: ${authKv.kind})`);
   start();
 });
 
@@ -838,7 +864,7 @@ async function acquireLeaseBeforeConnecting() {
       console.error('[bot] session lease acquisition failed', { errorName: error?.name || 'Error' });
       connectionState = 'lease-error';
     }
-    await wait(3000);
+    await wait(Number(process.env.WA_LEASE_POLL_SECONDS || 3) * 1000);
   }
   return false;
 }
@@ -861,7 +887,7 @@ function scheduleLeaseRenewal() {
       connectionState = 'lease-lost';
       await shutdown('lease-lost', { exitCode: 1 });
     }
-  }, 10_000);
+  }, Number(process.env.WA_LEASE_RENEW_SECONDS || 10) * 1000);
   leaseRenewTimer.unref?.();
 }
 
@@ -915,20 +941,24 @@ process.on('SIGINT', () => { void shutdown('SIGINT'); });
 /** Opens the session store and connects; retried so a database hiccup at boot does not leave the bot offline. */
 async function start(attempt = 1) {
   try {
-    await authKv.init();
-    authStoreReady = true;
-    await loadTickets();
     if (!leaseHeld) {
       const acquired = await acquireLeaseBeforeConnecting();
       if (!acquired) return;
       scheduleLeaseRenewal();
     }
+    await authKv.init();
+    authStoreReady = true;
+    await loadTickets();
     await connect();
   } catch (error) {
     connectionState = 'startup-error';
-    lastConnectionError = error.message;
+    lastConnectionError = error?.name || 'Error';
     const delay = Math.min(60_000, 2000 * attempt);
-    console.error(`[bot] startup failed (attempt ${attempt}), retrying in ${delay / 1000}s:`, error.message);
+    console.error('[bot] startup failed; retrying', {
+      attempt,
+      retryInSeconds: delay / 1000,
+      errorName: error?.name || 'Error',
+    });
     setTimeout(() => start(attempt + 1), delay);
   }
 }

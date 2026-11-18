@@ -7,15 +7,20 @@ export const config = {
     isProduction,
     appUrl: process.env.APP_URL || 'https://leonxlab.app',
     jwtSecret: process.env.JWT_SECRET || 'dev-secret',
-    /** Shared by server.js with the API and bot children; protects internal-only endpoints. */
-    internalApiSecret: process.env.INTERNAL_API_SECRET || '',
+    /** Shared service credential used only for server-to-server WhatsApp calls. */
+    internalApiSecret: process.env.INTERNAL_API_SECRET || process.env.WA_GATEWAY_TOKEN || '',
     adminEmail: process.env.ADMIN_EMAIL || 'admin@leonxlab.app',
     adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '$2a$10$Lx0boW6HJxA4z4JTM2nJ5e0jSdK8m9Q3V1yofR1yTd1O77FJMCa7e',
     whatsappProvider: process.env.WHATSAPP_PROVIDER || '',
     whatsappApiKey: process.env.WHATSAPP_API_KEY || '',
     botNumber: process.env.BOT_NUMBER || process.env.OWNER_NUMBER || '6285921352007',
     ownerNumber: process.env.OWNER_NUMBER || process.env.BOT_NUMBER || '6285921352007',
-    botBaseUrl: process.env.BOT_API_BASE || process.env.BOT_API_BASE_URL || 'http://127.0.0.1:4002',
+    waGatewayUrl: (process.env.WA_GATEWAY_URL || process.env.BOT_API_BASE_URL || process.env.BOT_API_BASE
+        || (isProduction ? 'https://lma1s-wa.leonxlab.com' : 'http://127.0.0.1:4002')).replace(/\/+$/, ''),
+    waGatewayToken: process.env.WA_GATEWAY_TOKEN || process.env.INTERNAL_API_SECRET || '',
+    waGatewayAdminToken: process.env.WA_GATEWAY_ADMIN_TOKEN || '',
+    botBaseUrl: (process.env.WA_GATEWAY_URL || process.env.BOT_API_BASE_URL || process.env.BOT_API_BASE
+        || (isProduction ? 'https://lma1s-wa.leonxlab.com' : 'http://127.0.0.1:4002')).replace(/\/+$/, ''),
     /** Customer-service WhatsApp shown on the site (the number the bot runs on). */
     csWhatsapp: process.env.CS_WHATSAPP || '6285117571834',
     /** Lets the owner open the WhatsApp pairing QR before admin OTP login works. */
@@ -43,12 +48,12 @@ export const config = {
     // ── LxPay gateway (provider keys; a provider is only selectable once configured here) ──
     lxpayProviders: {
         midtrans: process.env.LXPAY_MIDTRANS_SERVER_KEY || '',
-        duitku: process.env.LXPAY_DUITKU_MERCHANT_CODE && (process.env.LXPAY_DUITKU_API_KEY || '') || '',
+        duitku: (process.env.LXPAY_DUITKU_MERCHANT_CODE && process.env.LXPAY_DUITKU_API_KEY) || '',
         xendit: process.env.LXPAY_XENDIT_SECRET_KEY || '',
-        doku: process.env.LXPAY_DOKU_CLIENT_ID && (process.env.LXPAY_DOKU_SECRET_KEY || '') || '',
-        ipaymu: process.env.LXPAY_IPAYMU_API_KEY && (process.env.LXPAY_IPAYMU_VA || '') || '',
-        faspay: process.env.LXPAY_FASPAY_USER_ID && (process.env.LXPAY_FASPAY_PASSWORD || '') || '',
-        fasypay: process.env.LXPAY_FASYPAY_MERCHANT_ID && (process.env.LXPAY_FASYPAY_SECRET || '') || '',
+        doku: (process.env.LXPAY_DOKU_CLIENT_ID && process.env.LXPAY_DOKU_SECRET_KEY) || '',
+        ipaymu: (process.env.LXPAY_IPAYMU_API_KEY && process.env.LXPAY_IPAYMU_VA) || '',
+        faspay: (process.env.LXPAY_FASPAY_USER_ID && process.env.LXPAY_FASPAY_PASSWORD) || '',
+        fasypay: (process.env.LXPAY_FASYPAY_MERCHANT_ID && process.env.LXPAY_FASYPAY_SECRET) || '',
     },
     // ── License signing (Ed25519). Private keys live only on the server. ──────
     licenseProdPrivateKey: pem(process.env.LICENSE_PROD_PRIVATE_KEY),

@@ -45,8 +45,9 @@ describe('GET /api/ping-owner', () => {
     expect(await response.json()).toEqual({ ok: true, sent: true });
     expect(fetchImpl).toHaveBeenCalledWith('http://bot.test/bot/send', expect.objectContaining({
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': 'internal-secret' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer internal-secret' },
       body: JSON.stringify({ jid: '6281234567890@s.whatsapp.net', text: 'Ping! Gateway aktif & sesi terjaga.' }),
+      signal: expect.any(AbortSignal),
     }));
   });
 

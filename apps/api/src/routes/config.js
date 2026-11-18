@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { config } from '../config.js';
 import { asyncRoute, isAdminSession, readSession } from '../middleware/auth.js';
 import { qrDataUrl } from '../services/qrService.js';
+import { requestWaGateway, WaGatewayError } from '../services/waGatewayClient.js';
 export const configRoutes = Router();
 configRoutes.get('/', (_req, res) => {
     return res.json({ csWhatsapp: config.csWhatsapp });
@@ -19,17 +20,7 @@ function keyMatches(candidate) {
 }
 async function respondWithSetupStatus(res) {
     try {
-        const response = await fetch(`${config.botBaseUrl}/bot/qr`, { headers: { 'X-Internal-Secret': config.internalApiSecret }, signal: AbortSignal.timeout(5000) });
-        if (response.status === 403) {
-            // The bot is up but rejected the shared secret, so check INTERNAL_API_SECRET on both dynos.
-            console.error(`[whatsapp-setup] bot at ${config.botBaseUrl} rejected X-Internal-Secret (HTTP 403); internal secret configured: ${Boolean(config.internalApiSecret)}`);
-            return res.status(503).json({ ok: false, message: 'Bot WhatsApp menolak autentikasi internal (INTERNAL_API_SECRET tidak cocok). Periksa log Heroku.' });
-        }
-        if (!response.ok) {
-            console.error(`[whatsapp-setup] bot at ${config.botBaseUrl} answered HTTP ${response.status} for /bot/qr`);
-            return res.status(503).json({ ok: false, message: `Bot WhatsApp mengembalikan error (HTTP ${response.status}). Periksa log Heroku.` });
-        }
-        const body = await response.json();
+        const body = await requestWaGateway('/bot/qr', { admin: true, timeoutMs: 5000 });
         return res.json({
             ok: true,
             ready: Boolean(body.ready),
@@ -40,22 +31,18 @@ async function respondWithSetupStatus(res) {
         });
     }
     catch (error) {
-        const cause = error?.cause?.code || error?.name || 'error';
-        console.error(`[whatsapp-setup] cannot reach bot at ${config.botBaseUrl}: ${cause} ${error?.message || ''}`.trim());
-        return res.status(503).json({ ok: false, message: 'Layanan WhatsApp (bot) tidak merespons. Periksa log Heroku.' });
+        const status = error instanceof WaGatewayError && error.status === 409 ? 409 : 503;
+        return res.status(status).json({ ok: false, message: 'WhatsApp sedang tidak tersedia.' });
     }
 }
 async function requestSetupQrRegeneration(res) {
     try {
-        const response = await fetch(`${config.botBaseUrl}/bot/qr/regenerate`, {
+        const body = await requestWaGateway('/bot/qr/regenerate', {
             method: 'POST',
-            headers: { 'X-Internal-Secret': config.internalApiSecret },
-            signal: AbortSignal.timeout(10_000),
+            admin: true,
+            body: {},
+            timeoutMs: 10_000,
         });
-        const body = await response.json();
-        if (!response.ok) {
-            return res.status(response.status === 409 ? 409 : 503).json({ ok: false, message: body.message || 'Bot tidak dapat membuat QR baru.' });
-        }
         return res.status(202).json({
             ok: true,
             ready: false,
@@ -66,9 +53,8 @@ async function requestSetupQrRegeneration(res) {
         });
     }
     catch (error) {
-        const cause = error?.cause?.code || error?.name || 'error';
-        console.error(`[whatsapp-setup] cannot regenerate QR at ${config.botBaseUrl}: ${cause} ${error?.message || ''}`.trim());
-        return res.status(503).json({ ok: false, message: 'Bot tidak merespons permintaan membuat QR baru. Periksa log Heroku.' });
+        const status = error instanceof WaGatewayError && error.status === 409 ? 409 : 503;
+        return res.status(status).json({ ok: false, message: 'WhatsApp sedang tidak tersedia.' });
     }
 }
 configRoutes.get('/whatsapp-setup', setupLimiter, asyncRoute(async (req, res) => {

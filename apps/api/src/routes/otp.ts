@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import rateLimit from 'express-rate-limit';
-import { getDb } from '@database/connection';
+import { createHash } from 'node:crypto';
+import { getDb } from '../../../../packages/database/src/connection.js';
 import { asyncRoute, requireAdmin, requireUser } from '../middleware/auth.js';
 import { OtpError, OTP_LIMITS, otpService, accountView, serviceView, orderView, topupView } from '../services/otpService.js';
-import { config } from '../config.js';
+import { otpConfig } from '../services/otpConfig.js';
 
 /**
  * LxOTP routes.
@@ -14,7 +15,22 @@ import { config } from '../config.js';
  */
 export const otpRoutes = Router();
 
-const apiLimiter = rateLimit({ windowMs: 60 * 1000, max: 120, standardHeaders: true, legacyHeaders: false, message: { ok: false, error: 'rate_limited' } });
+const windowMs = Math.max(1, Number(process.env.RATE_LIMIT_WINDOW_SECONDS || 60)) * 1000;
+const apiLimiter = rateLimit({
+    windowMs,
+    max: Math.max(1, Number(process.env.RATE_LIMIT_MAX_PER_IP || 120)),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, error: 'rate_limited' },
+});
+const apiKeyLimiter = rateLimit({
+    windowMs,
+    max: Math.max(1, Number(process.env.RATE_LIMIT_MAX_PER_KEY || 60)),
+    keyGenerator: (req) => createHash('sha256').update(String(req.headers.authorization || 'missing')).digest('hex'),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { ok: false, error: 'rate_limited' },
+});
 
 function fail(res: any, error: unknown) {
     if (error instanceof OtpError) return res.status(error.status).json({ ok: false, error: error.code, message: error.message });
@@ -42,6 +58,31 @@ function apiRoute(handler: (req: any, res: any, account: any) => Promise<any>) {
     });
 }
 
+otpRoutes.get(['/', '/v1'], (_req, res) => res.json({
+    ok: true,
+    name: 'LxOTP — OTP as a Service',
+    docs: '/docs/otp',
+    endpoints: [
+        'GET /api/otp/services',
+        'GET /api/otp/v1/me',
+        'GET /api/otp/v1/balance',
+        'POST /api/otp/v1/quote',
+        'POST /api/otp/v1/send-otp',
+        'POST /api/otp/v1/resend-otp',
+        'POST /api/otp/v1/orders/:reference/verify',
+        'GET /api/otp/v1/orders',
+        'GET /api/otp/v1/orders/:reference',
+        'GET /api/otp/v1/ledger',
+        'POST /api/otp/v1/topups',
+        'GET /api/otp/v1/topups',
+        'GET /api/otp/v1/topups/:reference',
+        'GET /api/otp/portal/me',
+        'POST /api/otp/portal/register',
+        'GET /api/otp/portal/dashboard',
+        'GET /api/otp/admin/overview',
+    ],
+}));
+
 // ── Public catalog ───────────────────────────────────────────────────────────
 otpRoutes.get('/services', asyncRoute(async (_req, res) => {
     try {
@@ -54,7 +95,7 @@ otpRoutes.get('/services', asyncRoute(async (_req, res) => {
 
 // ── Account API v1 ───────────────────────────────────────────────────────────
 const v1 = Router();
-otpRoutes.use('/v1', apiLimiter, v1);
+otpRoutes.use('/v1', apiLimiter, apiKeyLimiter, v1);
 // `apiRoute` resolves the Bearer key and hands the account straight to the handler.
 const withAccount = apiRoute;
 
@@ -106,7 +147,7 @@ v1.post('/send-otp', withAccount(async (req, res, account) => {
             order: orderView(result.order),
             charged: { unitPrice: result.unitPrice, total: result.total, currency: 'IDR' },
             balance: result.balanceAfter,
-            verifyUrl: `${config.appUrl.replace(/\/$/, '')}/api/otp/v1/orders/${result.order.reference}/verify`,
+            verifyUrl: `${otpConfig.appUrl.replace(/\/$/, '')}/api/otp/v1/orders/${result.order.reference}/verify`,
         });
     } catch (error) {
         fail(res, error);
@@ -350,7 +391,7 @@ otpRoutes.use('/admin', requireAdmin, admin);
 admin.get('/overview', asyncRoute(async (_req, res) => {
     try {
         const overview = await otpService.overview();
-        res.json({ ok: true, ...overview, limits: OTP_LIMITS, webhookReady: Boolean(config.internalApiSecret) });
+        res.json({ ok: true, ...overview, limits: OTP_LIMITS, webhookReady: Boolean(otpConfig.internalApiSecret) });
     } catch (error) {
         fail(res, error);
     }

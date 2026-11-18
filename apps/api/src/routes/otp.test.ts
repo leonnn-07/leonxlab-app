@@ -6,15 +6,28 @@ process.env.BOT_API_BASE = 'http://127.0.0.1:9';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import jwt from 'jsonwebtoken';
-import { createApp } from '../index.ts';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { otpRoutes } from './otp.ts';
 import { runMigrations } from '@database/migrations';
 import { getDb } from '@database/connection';
 import { otpService, priceFor, normalizePhone, isValidPhone, OTP_LIMITS } from '../services/otpService.js';
 import { config } from '../config.js';
+import { otpConfig } from '../services/otpConfig.js';
 
+config.jwtSecret = process.env.JWT_SECRET || config.jwtSecret;
+otpConfig.qrisString = process.env.QRIS_STRING || process.env.VITE_QRIS_STRING || '';
 const db = getDb();
 let server: any;
 let base = '';
+
+function createOtpTestApp() {
+  const app = express();
+  app.use(express.json({ limit: '8mb' }));
+  app.use(cookieParser());
+  app.use('/api/otp', otpRoutes);
+  return app;
+}
 
 function adminToken(role = 'admin') {
   return jwt.sign({ sub: 'test-admin', role, phone: '6285921352007' }, config.jwtSecret);
@@ -34,7 +47,7 @@ describe('LxOTP service', () => {
   beforeAll(async () => {
     await runMigrations();
     await otpService.ensureCatalog();
-    server = createApp().listen(0);
+    server = createOtpTestApp().listen(0);
     base = `http://127.0.0.1:${(server.address() as any).port}`;
   });
 

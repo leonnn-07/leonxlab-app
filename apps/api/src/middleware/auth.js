@@ -1,12 +1,11 @@
 import jwt from 'jsonwebtoken';
 import { timingSafeEqual } from 'node:crypto';
-import { config } from '../config.js';
 export function readSession(req) {
     const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
     if (!token)
         return null;
     try {
-        return jwt.verify(token, config.jwtSecret);
+        return jwt.verify(token, process.env.JWT_SECRET || 'dev-secret');
     }
     catch {
         return null;
@@ -14,7 +13,7 @@ export function readSession(req) {
 }
 export function isInternalRequest(req) {
     const received = req.headers['x-internal-secret'];
-    const expected = config.internalApiSecret;
+    const expected = process.env.INTERNAL_API_SECRET || process.env.WA_GATEWAY_TOKEN || '';
     if (!expected || typeof received !== 'string')
         return false;
     const a = Buffer.from(received);

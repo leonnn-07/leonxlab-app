@@ -57,6 +57,10 @@ describe('admin auth guard', () => {
   it('registers and logs in with a phone OTP flow', async () => {
     const originalFetch = global.fetch;
     const originalShowDevOtp = process.env.SHOW_DEV_OTP;
+    const originalGatewayUrl = config.waGatewayUrl;
+    const originalGatewayToken = config.waGatewayToken;
+    config.waGatewayUrl = 'http://gateway.test';
+    config.waGatewayToken = 'test-gateway-token';
     process.env.SHOW_DEV_OTP = 'true';
     global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
       const requestUrl = String(url);
@@ -119,6 +123,8 @@ describe('admin auth guard', () => {
       expect(setCookie.toLowerCase()).toContain('leonxlab_token=');
     } finally {
       global.fetch = originalFetch;
+      config.waGatewayUrl = originalGatewayUrl;
+      config.waGatewayToken = originalGatewayToken;
       if (originalShowDevOtp === undefined) delete process.env.SHOW_DEV_OTP; else process.env.SHOW_DEV_OTP = originalShowDevOtp;
       await new Promise((resolve) => server.close(resolve));
     }
@@ -127,6 +133,10 @@ describe('admin auth guard', () => {
 
   it('enforces progressive OTP resend cooldowns per phone', async () => {
     const originalFetch = global.fetch;
+    const originalGatewayUrl = config.waGatewayUrl;
+    const originalGatewayToken = config.waGatewayToken;
+    config.waGatewayUrl = 'http://gateway.test';
+    config.waGatewayToken = 'test-gateway-token';
     global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
       if (String(url).includes('/api/send-otp')) {
         return { ok: true, status: 200, json: async () => ({ ok: true, message: 'OTP berhasil dikirim via WhatsApp Web.' }) } as any;
@@ -181,28 +191,36 @@ describe('admin auth guard', () => {
       expect(fourth).toMatchObject({ ok: true, resendAfterSeconds: 300 });
     } finally {
       global.fetch = originalFetch;
+      config.waGatewayUrl = originalGatewayUrl;
+      config.waGatewayToken = originalGatewayToken;
     }
   });
   it('fails cleanly when WhatsApp delivery is rejected', async () => {
     const originalFetch = global.fetch;
     const originalBotBase = process.env.BOT_API_BASE_URL;
+    const originalGatewayUrl = config.waGatewayUrl;
+    const originalGatewayToken = config.waGatewayToken;
+    config.waGatewayUrl = 'http://gateway.test';
+    config.waGatewayToken = 'test-gateway-token';
     process.env.BOT_API_BASE_URL = 'http://127.0.0.1:4002';
     global.fetch = vi.fn(async () => ({
       ok: false,
       status: 500,
-      json: async () => ({ ok: false, message: 'Gagal mengirim OTP via WhatsApp Web.' }),
+      arrayBuffer: async () => new ArrayBuffer(0),
     })) as any;
 
     try {
       const { authService } = await import('../services/authService.js');
       const result = await authService.requestOtp({ phone: '+6285921352007' });
       expect(result.ok).toBe(false);
-      expect(result.message.toLowerCase()).toContain('mengirim');
+      expect(result.message.toLowerCase()).toContain('tidak tersedia');
       const cooldown = await getDb().get('SELECT sendCount, pendingAt FROM auth_otp_cooldowns WHERE phone = ?', ['+6285921352007']);
       expect(cooldown.sendCount).toBe(0);
       expect(cooldown.pendingAt).toBeNull();
     } finally {
       global.fetch = originalFetch;
+      config.waGatewayUrl = originalGatewayUrl;
+      config.waGatewayToken = originalGatewayToken;
       if (originalBotBase === undefined) delete process.env.BOT_API_BASE_URL; else process.env.BOT_API_BASE_URL = originalBotBase;
     }
   });
@@ -211,6 +229,10 @@ describe('admin auth guard', () => {
     const originalNodeEnv = process.env.NODE_ENV;
     const originalShowDevOtp = process.env.SHOW_DEV_OTP;
     const originalFetch = global.fetch;
+    const originalGatewayUrl = config.waGatewayUrl;
+    const originalGatewayToken = config.waGatewayToken;
+    config.waGatewayUrl = 'http://gateway.test';
+    config.waGatewayToken = 'test-gateway-token';
     process.env.NODE_ENV = 'production';
     delete process.env.SHOW_DEV_OTP;
     global.fetch = vi.fn(async () => ({
@@ -231,6 +253,8 @@ describe('admin auth guard', () => {
       expect(devResult.otp).toMatch(/^\d{6}$/);
     } finally {
       global.fetch = originalFetch;
+      config.waGatewayUrl = originalGatewayUrl;
+      config.waGatewayToken = originalGatewayToken;
       if (originalNodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = originalNodeEnv;
       if (originalShowDevOtp === undefined) delete process.env.SHOW_DEV_OTP; else process.env.SHOW_DEV_OTP = originalShowDevOtp;
     }

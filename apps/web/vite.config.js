@@ -2,7 +2,6 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 const apiPort = Number(process.env.API_PORT || 3002);
-const botPort = Number(process.env.BOT_PORT || 4002);
 const webPort = Number(process.env.PORT || 5175);
 export default defineConfig({
     root: __dirname,
@@ -29,7 +28,7 @@ export default defineConfig({
                 changeOrigin: true,
             },
             '/bot': {
-                target: `http://localhost:${botPort}`,
+                target: `http://localhost:${apiPort}`,
                 changeOrigin: true,
             },
         },

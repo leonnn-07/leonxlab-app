@@ -36,7 +36,7 @@ export function createPingOwnerRouter({ env = process.env, botBaseUrl = config.b
         try {
             const response = await fetchImpl(`${botBaseUrl}/bot/send`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Internal-Secret': internalSecret },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${internalSecret}` },
                 body: JSON.stringify({ jid, text: 'Ping! Gateway aktif & sesi terjaga.' }),
                 signal: AbortSignal.timeout(10_000),
             });

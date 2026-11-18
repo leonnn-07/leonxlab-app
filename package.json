@@ -13,7 +13,7 @@
     "dev": "node scripts/ensure-free-ports.js && concurrently \"npm:dev:web\" \"npm:dev:api\" \"npm:dev:bot\"",
     "dev:web": "cross-env API_PORT=3002 BOT_PORT=4002 PORT=5175 vite --config apps/web/vite.config.ts --host localhost --port 5175",
     "dev:api": "cross-env PORT=3002 tsx watch apps/api/src/index.ts",
-    "dev:bot": "cross-env PORT=4002 API_BASE=http://127.0.0.1:3002 WA_SESSION_DIR=./.wwebjs_auth/owner-session-root WA_RESET_SESSION=1 npm --prefix apps/bot run dev",
+    "dev:bot": "cross-env PORT=4002 API_BASE=http://127.0.0.1:3002 WA_AUTH_STORE=file WA_AUTH_DIR=./.wa-session npm --prefix apps/bot run dev",
     "start": "node server.js",
     "heroku-postbuild": "npm run build:web && npm run build:api",
     "build": "npm run build:web && npm run build:api",
