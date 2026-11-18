@@ -21,6 +21,7 @@ import { OtpDocsPage } from './pages/OtpDocsPage';
 import { OtpGuidePage } from './pages/OtpGuidePage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
 import { PerseroanPage } from './pages/PerseroanPage';
+import { CookiePolicyPage, PrivacyPolicyPage, RefundPolicyPage, TermsPage } from './pages/LegalPages';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -35,6 +36,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/account" element={<AccountPage />} />
         <Route path="/organizations" element={<OrganizationsPage />} />
         <Route path="/perseroan" element={<PerseroanPage />} />
+        <Route path="/kebijakan-privasi" element={<PrivacyPolicyPage />} />
+        <Route path="/syarat-ketentuan" element={<TermsPage />} />
+        <Route path="/kebijakan-pengembalian" element={<RefundPolicyPage />} />
+        <Route path="/kebijakan-cookie" element={<CookiePolicyPage />} />
         <Route path="/orders" element={<OrdersPage />} />
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/admin" element={<AdminDashboardPage />} />

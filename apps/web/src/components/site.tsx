@@ -260,11 +260,18 @@ export function SiteFooter() {
       { href: `https://wa.me/${csWhatsapp}`, label: `WhatsApp CS ${localPhone(csWhatsapp)}`, external: true },
       { href: '/input', label: 'Fabiola Input App' },
     ] },
+    { title: 'Legal', links: [
+      { href: '/kebijakan-privasi', label: 'Kebijakan Privasi' },
+      { href: '/syarat-ketentuan', label: 'Syarat dan Ketentuan' },
+      { href: '/kebijakan-pengembalian', label: 'Pembayaran & Pengembalian' },
+      { href: '/kebijakan-cookie', label: 'Cookie & Penyimpanan Browser' },
+      { href: '/perseroan', label: 'Informasi Perseroan' },
+    ] },
   ];
   return (
-    <footer className="mt-16 border-t border-[color:var(--line)] bg-[#ebebeb]">
-      <div className="container-page grid gap-10 py-12 md:grid-cols-[1.3fr_repeat(3,1fr)]">
-        <div>
+    <footer className="mt-16 border-t border-[color:var(--line-strong)] bg-[#f7f7f7]">
+      <div className="container-page grid grid-cols-2 gap-x-8 gap-y-9 py-10 sm:gap-y-10 md:grid-cols-[minmax(230px,1.35fr)_repeat(4,minmax(0,1fr))] md:gap-x-6 md:py-12">
+        <div className="col-span-2 max-w-sm md:col-span-1">
           <a href="/" className="flex items-center gap-2.5">
             <img src="/logo.png" alt="" width={32} height={32} className="rounded-md" />
             <span className="flex flex-col leading-none">
@@ -272,33 +279,27 @@ export function SiteFooter() {
               <span className="mt-0.5 text-[9px] font-medium tracking-wide text-[color:var(--ink-2)]">PT LUMINOUS LEON LABS</span>
             </span>
           </a>
-          <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
+          <p className="mt-4 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
             Aplikasi untuk acara dan layanan developer: lisensi, update, dan distribusi installer.
           </p>
-          <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
-            LeonXLab adalah merek PT LUMINOUS LEON LABS, perseroan perorangan.
-          </p>
-          <a href="/perseroan" className="mt-2 inline-block text-[13px] text-[color:var(--accent)] hover:underline">
-            Informasi perseroan
-          </a>
         </div>
         {columns.map((column) => (
           <div key={column.title}>
-            <div className="text-[13px] font-semibold">{column.title}</div>
-            <ul className="mt-3 space-y-2 text-[13px] text-[color:var(--ink-2)]">
+            <div className="text-xs font-semibold uppercase tracking-[0.08em]">{column.title}</div>
+            <ul className="mt-4 space-y-2.5 text-[13px] text-[color:var(--ink-2)]">
               {column.links.map((link) => (
                 <li key={link.href}>
-                  <a href={link.href} className="hover:text-[color:var(--ink)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
+                  <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
                 </li>
               ))}
             </ul>
           </div>
         ))}
       </div>
-      <div className="border-t border-[color:var(--line-strong)]/60">
-        <div className="container-page flex flex-wrap items-center justify-between gap-2 py-4 text-xs text-[color:var(--ink-2)]">
-          <span>© {new Date().getFullYear()} PT LUMINOUS LEON LABS · LeonXLab adalah merek kami.</span>
-          <span>Indonesia · Rupiah (IDR)</span>
+      <div className="border-t border-[color:var(--line)]">
+        <div className="container-page flex flex-col gap-2 py-4 text-xs text-[color:var(--ink-2)] sm:flex-row sm:items-center sm:justify-between">
+          <span>© {new Date().getFullYear()} PT LUMINOUS LEON LABS. Hak cipta dilindungi.</span>
+          <span>Bekasi, Indonesia <span aria-hidden="true">·</span> Rupiah (IDR)</span>
         </div>
       </div>
     </footer>
