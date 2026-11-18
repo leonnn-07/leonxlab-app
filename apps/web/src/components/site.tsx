@@ -239,7 +239,7 @@ export function SiteHeader() {
 
 export function SiteFooter() {
   const { csWhatsapp } = useSiteConfig();
-  const columns: { title: string; links: { href: string; label: string; external?: boolean; email?: string }[] }[] = [
+  const columns: { title: string; links: { href: string; label: string; external?: boolean }[] }[] = [
     { title: 'Produk', links: [
       { href: '/store?kategori=aplikasi', label: 'Aplikasi' },
       { href: '/store?kategori=lisensi', label: 'Lisensi Fabiola' },
@@ -261,9 +261,9 @@ export function SiteFooter() {
       { href: '/input', label: 'Fabiola Input App' },
     ] },
     { title: 'Kontak', links: [
-      { href: 'mailto:business@leonxlab.com', label: 'Bisnis & Kerjasama', email: 'business@leonxlab.com' },
-      { href: 'mailto:support@leonxlab.com', label: 'Dukungan Klien & Mitra', email: 'support@leonxlab.com' },
-      { href: 'mailto:support@leonxlab.app', label: 'Layanan Pelanggan', email: 'support@leonxlab.app' },
+      { href: 'mailto:business@leonxlab.com', label: 'Bisnis & Kerjasama' },
+      { href: 'mailto:support@leonxlab.com', label: 'Dukungan Klien & Mitra' },
+      { href: 'mailto:support@leonxlab.app', label: 'Layanan Pelanggan' },
     ] },
     { title: 'Legal', links: [
       { href: '/kebijakan-privasi', label: 'Kebijakan Privasi' },
@@ -294,14 +294,7 @@ export function SiteFooter() {
             <ul className="mt-4 space-y-2.5 text-[13px] text-[color:var(--ink-2)]">
               {column.links.map((link) => (
                 <li key={link.href}>
-                  {link.email ? (
-                    <>
-                      <span className="block">{link.label}</span>
-                      <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline">{link.email}</a>
-                    </>
-                  ) : (
-                    <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
-                  )}
+                  <a href={link.href} className="transition-colors hover:text-[color:var(--accent)] hover:underline" {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
                 </li>
               ))}
             </ul>
