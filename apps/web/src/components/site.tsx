@@ -267,7 +267,10 @@ export function SiteFooter() {
         <div>
           <a href="/" className="flex items-center gap-2.5">
             <img src="/logo.png" alt="" width={32} height={32} className="rounded-md" />
-            <span className="text-base font-semibold">LeonXLab</span>
+            <span className="flex flex-col leading-none">
+              <span className="text-base font-semibold">LeonXLab</span>
+              <span className="mt-0.5 text-[9px] font-medium tracking-wide text-[color:var(--ink-2)]">PT LUMINOUS LEON LABS</span>
+            </span>
           </a>
           <p className="mt-3 max-w-xs text-[13px] leading-relaxed text-[color:var(--ink-2)]">
             Aplikasi untuk acara dan layanan developer: lisensi, update, dan distribusi installer.
