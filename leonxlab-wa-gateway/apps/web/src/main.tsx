@@ -1,0 +1,56 @@
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { BrowserRouter, Navigate, Routes, Route } from 'react-router-dom';
+import './styles.css';
+import { HomePage } from './pages/HomePage';
+import { StorePage } from './pages/StorePage';
+import { ProductDetailPage } from './pages/ProductDetailPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { AccountPage } from './pages/AccountPage';
+import { OrdersPage } from './pages/OrdersPage';
+import { OrderDetailPage } from './pages/OrderDetailPage';
+import { InputPage } from './pages/InputPage';
+import { LicenseManagerDocsPage } from './pages/LicenseManagerDocsPage';
+import { ReleaseHubDocsPage } from './pages/ReleaseHubDocsPage';
+import { ReleaseHubConsolePage } from './pages/ReleaseHubConsolePage';
+import { StatusPage } from './pages/StatusPage';
+import { WhatsAppSetupPage } from './pages/WhatsAppSetupPage';
+import { LxPayPortal } from './pages/LxPayPortal';
+import { OtpPortal } from './pages/OtpPortal';
+import { OtpDocsPage } from './pages/OtpDocsPage';
+import { OtpGuidePage } from './pages/OtpGuidePage';
+import { OrganizationsPage } from './pages/OrganizationsPage';
+import { PerseroanPage } from './pages/PerseroanPage';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/store" element={<StorePage />} />
+        <Route path="/products" element={<Navigate to="/store" replace />} />
+        <Route path="/products/:slug" element={<ProductDetailPage />} />
+        <Route path="/productkey/:token" element={<ProductDetailPage guestMode />} />
+        <Route path="/checkout" element={<Navigate to="/store" replace />} />
+        <Route path="/account" element={<AccountPage />} />
+        <Route path="/organizations" element={<OrganizationsPage />} />
+        <Route path="/perseroan" element={<PerseroanPage />} />
+        <Route path="/orders" element={<OrdersPage />} />
+        <Route path="/orders/:id" element={<OrderDetailPage />} />
+        <Route path="/admin" element={<AdminDashboardPage />} />
+        <Route path="/input" element={<InputPage />} />
+        <Route path="/docs/license-manager" element={<LicenseManagerDocsPage />} />
+        <Route path="/docs/releasehub" element={<ReleaseHubDocsPage />} />
+        <Route path="/docs/otp" element={<OtpDocsPage />} />
+        <Route path="/docs/otp/panduan" element={<OtpGuidePage />} />
+        <Route path="/docs" element={<Navigate to="/docs/license-manager" replace />} />
+        <Route path="/console/releasehub" element={<ReleaseHubConsolePage />} />
+        <Route path="/status" element={<StatusPage />} />
+        <Route path="/whatsapp-setup" element={<WhatsAppSetupPage />} />
+        <Route path="/lxpay" element={<LxPayPortal />} />
+        <Route path="/console/otp" element={<OtpPortal />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </BrowserRouter>
+  </React.StrictMode>,
+);

@@ -1,0 +1,38 @@
+{
+  "name": "leonxlab-bot",
+  "description": "LeonXLab WhatsApp Bot",
+  "buildpacks": [
+    {
+      "url": "https://github.com/jontewks/puppeteer-heroku-buildpack"
+    },
+    {
+      "url": "heroku/nodejs"
+    }
+  ],
+  "env": {
+    "OWNER_NUMBER": {
+      "description": "Nomor WA owner (format internasional, contoh: 628123456789)",
+      "required": true
+    },
+    "OWNER_JID": {
+      "description": "JID owner (opsional, override OWNER_NUMBER). Format: 628xxx@s.whatsapp.net",
+      "required": false
+    },
+    "API_BASE": {
+      "description": "URL API backend (contoh: https://your-api.herokuapp.com)",
+      "required": true
+    },
+    "QRIS_STRING": {
+      "description": "String QRIS statis dari bank/generator",
+      "required": false
+    },
+    "WA_SESSION": {
+      "description": "Session WhatsApp terserialisasi (diisi otomatis setelah scan QR pertama)",
+      "required": false
+    },
+    "PORT": {
+      "description": "Port (diisi otomatis oleh Heroku)",
+      "required": false
+    }
+  }
+}

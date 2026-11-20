@@ -433,6 +433,17 @@ async function settleMutation(db: Db, merchant: any, mutation: { amount: number;
         }
     }
     void notifyMerchantWebhook(merchant, { event: 'transaction.paid', reference: target.reference, amount: Number(target.amount), amountWithCode: Number(target.amountWithCode), payerPaid: mutation.amount, paidAt: now });
+    void import('./notifyService.js').then(({ notifyLxpayPaid }) =>
+        notifyLxpayPaid({
+            reference: target.reference,
+            merchantName: merchant.name,
+            merchantWa: merchant.waNumber,
+            amount: Number(target.amount),
+            amountWithCode: Number(target.amountWithCode),
+            uniqueCode: Number(target.uniqueCode),
+            netAmount: credit,
+            paidAt: now,
+        }));
     return { reference: target.reference, amount: mutation.amount, credit };
 }
 

@@ -14,6 +14,27 @@ process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
   private_key: firebaseKey.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
 });
 
+const { config } = await import('../config.js');
+const { getDb: getDbForLxpay } = await import('@database/connection');
+// Checkout prefers LeonXLab's own LxPay gateway once a platform merchant exists. These tests assert
+// the Pakasir and GoPay fallback paths, so the platform merchant provisioning is stubbed out below.
+const clearLxpayPlatform = () => {
+  try {
+    getDbForLxpay().run("DELETE FROM lxpay_merchants WHERE isPlatform = 1");
+  } catch { /* table may not exist yet before migrations */ }
+};
+// ensurePlatformMerchant re-creates the platform merchant inside checkout itself (after migrations
+// seed it), so deleting or suspending rows in beforeEach is not enough. Stub it out entirely so
+// checkout's LxPay attempt fails and the Pakasir/GoPay fallback paths these tests assert on run.
+let ensurePlatformMerchant: any = null;
+const stubLxpayPlatform = async () => {
+  const mod = await import('../services/lxpayService.js');
+  const lxpayService = mod.lxpayService;
+  if (ensurePlatformMerchant === null) {
+    ensurePlatformMerchant = lxpayService.ensurePlatformMerchant;
+    lxpayService.ensurePlatformMerchant = async () => null;
+  }
+};
 const { createApp } = await import('../index.js');
 const { runMigrations } = await import('@database/migrations');
 const { getDb } = await import('@database/connection');
@@ -72,8 +93,10 @@ afterAll(async () => {
   await new Promise((resolve) => server.close(resolve));
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   pakasir.failCreate = false;
+  clearLxpayPlatform();
+  await stubLxpayPlatform();
 });
 
 async function api(path: string, init: RequestInit & { json?: unknown } = {}) {

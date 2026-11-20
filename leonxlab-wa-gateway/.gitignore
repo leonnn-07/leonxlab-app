@@ -1,0 +1,38 @@
+node_modules/
+
+# Local secrets and runtime state
+.env
+.ENV
+.env.*
+!.env.example
+.wwebjs_auth/
+**/.wwebjs_auth/
+**/.wwebjs_cache/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# Local uploaded/payment files
+/data/
+**/data/payment-proofs/
+
+# Build and generated output
+dist/
+dist-electron/
+**/dist/
+**/build/
+release/
+*.zip
+vitest-result.json
+coverage/
+apps/web/dist/
+apps/api/dist/
+
+# Logs and OS/editor files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.git.bak-worktree-pointer

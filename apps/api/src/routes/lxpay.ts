@@ -226,7 +226,7 @@ portal.get('/transactions', requireUser, asyncRoute(async (req, res) => {
             lxpayService.listTransactions(merchant, 50),
             withdrawApi.listForMerchant(merchant, 50),
         ]);
-        res.json({ ok: true, merchant: merchantView(merchant, true), transactions: transactions.map((row: any) => transactionView(row)), withdrawals });
+        res.json({ ok: true, merchant: merchantView(merchant, true), transactions: transactions.map((row: any) => transactionView(row, { withQrisPayload: row.status === 'PENDING' })), withdrawals });
     } catch (error) {
         fail(res, error);
     }

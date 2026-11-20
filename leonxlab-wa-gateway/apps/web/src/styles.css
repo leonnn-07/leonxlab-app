@@ -1,0 +1,161 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* LeonXLab store — Windows 11 / Microsoft Store visual language: mica-grey page, white 8px
+   surfaces with hairline borders, one accent colour, Segoe UI type. */
+:root {
+  --ink: #1b1b1b;
+  --ink-2: #5d5d5d;
+  --ink-3: #8a8a8a;
+  --line: #e5e5e5;
+  --line-strong: #d1d1d1;
+  --accent: #005fb8;
+  --accent-hover: #1a6ec2;
+  --accent-press: #004c94;
+  --surface: #ffffff;
+  --page: #f3f3f3;
+  --brand-navy: #141f31;
+  --brand-cyan: #2cc3e6;
+  color-scheme: light;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+}
+
+html, body, #root { margin: 0; min-height: 100%; background: var(--page); color: var(--ink); }
+body { -webkit-font-smoothing: antialiased; font-size: 14px; line-height: 1.45; }
+a { color: inherit; text-decoration: none; }
+* { box-sizing: border-box; }
+h1, h2, h3 { font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; }
+::selection { background: #cce4f7; }
+
+@layer components {
+  .container-page { @apply mx-auto w-full max-w-[1240px] px-4 sm:px-8; }
+  .card { @apply rounded-lg border border-[color:var(--line)] bg-white; }
+  .card-hover { @apply transition-colors hover:border-[color:var(--line-strong)] hover:bg-[#fbfbfb]; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded px-4 py-[7px] text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50; }
+  .btn-primary { @apply btn bg-[color:var(--accent)] text-white hover:bg-[color:var(--accent-hover)] active:bg-[color:var(--accent-press)]; }
+  .btn-dark { @apply btn bg-[#1b1b1b] text-white hover:bg-[#333]; }
+  .btn-outline { @apply btn border border-[color:var(--line-strong)] bg-white font-normal text-[color:var(--ink)] hover:bg-[#f9f9f9] active:bg-[#f0f0f0]; }
+  .btn-ghost { @apply btn font-normal text-[color:var(--ink)] hover:bg-black/[0.04]; }
+  .btn-lg { @apply px-6 py-2.5 text-[15px]; }
+  .input { @apply w-full rounded border border-[color:var(--line-strong)] border-b-[#8a8a8a] bg-white px-3 py-[7px] text-sm text-[color:var(--ink)] outline-none transition placeholder:text-[color:var(--ink-3)] focus:border-b-2 focus:border-b-[color:var(--accent)]; }
+  .label { @apply mb-1 block text-[13px] font-semibold text-[color:var(--ink)]; }
+  .badge { @apply inline-flex items-center gap-1 rounded px-2 py-0.5 text-xs font-semibold; }
+  .eyebrow { @apply text-xs font-semibold uppercase tracking-[0.08em] text-[color:var(--ink-2)]; }
+  .code { @apply rounded-lg bg-[#1e1e1e] p-4 font-mono text-[13px] leading-relaxed text-[#d4d4d4]; }
+  .muted { @apply text-[color:var(--ink-2)]; }
+  .link { @apply text-[color:var(--accent)] hover:underline; }
+  .section-title { @apply text-xl font-semibold tracking-tight; }
+}
+
+.promo-ad-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 24px;
+  background: rgb(7 13 23 / 76%);
+  backdrop-filter: blur(8px);
+  animation: promo-ad-fade-in 180ms ease-out;
+}
+.promo-ad-dialog {
+  position: relative;
+  width: min(100%, 760px);
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 18px;
+  background: #101a29;
+  color: #fff;
+  box-shadow: 0 24px 80px rgb(0 0 0 / 42%);
+  animation: promo-ad-rise-in 240ms ease-out;
+}
+.promo-ad-close {
+  position: absolute;
+  z-index: 1;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: 50%;
+  background: rgb(7 13 23 / 65%);
+  color: #fff;
+  font-size: 29px;
+  line-height: 1;
+  cursor: pointer;
+}
+.promo-ad-close:hover { background: rgb(255 255 255 / 18%); }
+.promo-ad-close:focus-visible, .promo-ad-sound:focus-visible, .promo-ad-cta:focus-visible {
+  outline: 3px solid #72d3f4;
+  outline-offset: 3px;
+}
+.promo-ad-heading { padding: 26px 68px 18px 28px; }
+.promo-ad-eyebrow {
+  color: #77d6ef;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.promo-ad-heading h2 { margin: 5px 0 3px; font-size: clamp(22px, 4vw, 30px); font-weight: 700; }
+.promo-ad-heading p { margin: 0; color: rgb(255 255 255 / 72%); font-size: 14px; }
+.promo-ad-video-wrap {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #05080d;
+}
+.promo-ad-video-wrap.is-mobile {
+  width: min(100%, 360px);
+  aspect-ratio: 9 / 16;
+  max-height: 60dvh;
+  margin: 0 auto;
+}
+.promo-ad-video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.promo-ad-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 24px 22px;
+}
+.promo-ad-sound {
+  border: 0;
+  background: transparent;
+  color: rgb(255 255 255 / 78%);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.promo-ad-sound:disabled { color: #91a0b1; cursor: default; text-decoration: none; }
+.promo-ad-cta {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  background: #31bfe2;
+  padding: 0 19px;
+  color: #07131c;
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 150ms ease;
+}
+.promo-ad-cta:hover { background: #63d7f1; }
+@keyframes promo-ad-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes promo-ad-rise-in { from { opacity: 0; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 640px) {
+  .promo-ad-backdrop { padding: 14px; }
+  .promo-ad-dialog { width: 100%; border-radius: 14px; }
+  .promo-ad-heading { padding: 22px 58px 15px 18px; }
+  .promo-ad-heading p { max-width: 30ch; font-size: 13px; }
+  .promo-ad-video-wrap.is-mobile { max-height: 52dvh; }
+  .promo-ad-footer { padding: 14px 16px 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .promo-ad-backdrop, .promo-ad-dialog { animation: none; }
+}

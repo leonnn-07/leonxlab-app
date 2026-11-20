@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { PromoVideoAd } from './PromoVideoAd';
 
 /** Shared storefront pieces: header, footer, product helpers. */
@@ -150,6 +151,7 @@ const NAV = [
 const DOCS = [
   { href: '/docs/license-manager', label: 'API Lisensi', note: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', note: 'ReleaseHub' },
+  { href: '/docs/lxpay', label: 'API Pembayaran LxPay', note: 'Payment gateway QRIS' },
   { href: '/docs/otp', label: 'API OTP WhatsApp', note: 'LxOTP' },
   { href: '/docs/otp/panduan', label: 'Panduan OTP', note: 'Tanya-jawab pemakaian' },
   { href: '/console/releasehub', label: 'Konsol ReleaseHub', note: 'Kelola versi & file' },
@@ -175,10 +177,10 @@ function DocsMenu({ active }: { active: boolean }) {
       {open && (
         <div className="absolute left-0 top-full z-50 mt-1 w-64 rounded-lg border border-[color:var(--line)] bg-white p-1 shadow-[0_8px_16px_rgba(0,0,0,0.14)]">
           {DOCS.map((item) => (
-            <a key={item.href} href={item.href} className="block rounded px-3 py-2 hover:bg-black/[0.04]">
+            <Link key={item.href} to={item.href} onClick={() => setOpen(false)} className="block rounded px-3 py-2 hover:bg-black/[0.04]">
               <div className="text-sm">{item.label}</div>
               <div className="text-xs text-[color:var(--ink-2)]">{item.note}</div>
-            </a>
+            </Link>
           ))}
         </div>
       )}
@@ -189,7 +191,7 @@ function DocsMenu({ active }: { active: boolean }) {
 export function SiteHeader() {
   const phone = useSession();
   const [open, setOpen] = useState(false);
-  const path = window.location.pathname;
+  const path = useLocation().pathname;
   const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get('q') || '');
   const search = (event: FormEvent) => {
     event.preventDefault();
@@ -209,10 +211,10 @@ export function SiteHeader() {
           {NAV.map((item) => item.href === '/docs'
             ? <DocsMenu key={item.href} active={item.match(path)} />
             : (
-              <a key={item.href} href={item.href} className={`relative rounded px-3 py-1.5 text-sm transition-colors hover:bg-black/[0.04] ${item.match(path) ? 'font-semibold' : ''}`}>
+              <Link key={item.href} to={item.href} className={`relative rounded px-3 py-1.5 text-sm transition-colors hover:bg-black/[0.04] ${item.match(path) ? 'font-semibold' : ''}`}>
                 {item.label}
                 {item.match(path) && <span className="absolute inset-x-3 -bottom-[9px] h-[3px] rounded-full bg-[color:var(--accent)]" />}
-              </a>
+              </Link>
             ))}
         </nav>
         <form onSubmit={search} className="mx-auto hidden w-full max-w-md md:block">
@@ -229,7 +231,7 @@ export function SiteHeader() {
         <nav className="border-t border-[color:var(--line)] bg-white px-4 py-2 md:hidden">
           <form onSubmit={search} className="py-2"><input value={query} onChange={(e) => setQuery(e.target.value)} type="search" placeholder="Cari aplikasi" className="input" /></form>
           {[...NAV.filter((n) => n.href !== '/docs'), ...DOCS, { href: '/orders', label: 'Pesanan' }, { href: '/account', label: phone ? 'Akun saya' : 'Masuk' }].map((item) => (
-            <a key={item.href} href={item.href} className="block rounded px-3 py-2.5 text-sm hover:bg-black/[0.04]">{item.label}</a>
+            <Link key={item.href} to={item.href} className="block rounded px-3 py-2.5 text-sm hover:bg-black/[0.04]" onClick={() => setOpen(false)}>{item.label}</Link>
           ))}
         </nav>
       )}
@@ -251,6 +253,8 @@ export function SiteFooter() {
       { href: '/docs/releasehub', label: 'API Update & Installer' },
       { href: '/docs/otp', label: 'API OTP' },
       { href: '/docs/otp/panduan', label: 'Panduan OTP' },
+      { href: '/docs/lxpay', label: 'API Pembayaran LxPay' },
+      { href: '/lxpay', label: 'Dashboard LxPay' },
       { href: '/console/releasehub', label: 'Konsol ReleaseHub' },
       { href: '/status', label: 'Status layanan' },
     ] },

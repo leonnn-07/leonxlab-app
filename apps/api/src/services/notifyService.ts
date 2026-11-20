@@ -32,3 +32,7 @@ export function notifyOwnerPaymentProof(input: { orderId: string; customerName: 
 export function notifyLicenseIssued(input: { orderId: string; waNumber?: string | null; customerName: string; productName: string; compactCode: string; expiresAt: string | null; amount: number; provider: string; kind?: 'donasix3' | 'license-manager' | 'releasehub' }) {
   return callBot('/bot/notify-license', { ...input, orderUrl: orderUrl(input.orderId) });
 }
+
+export function notifyLxpayPaid(input: { reference: string; merchantName: string; merchantWa?: string | null; amount: number; amountWithCode: number; uniqueCode: number; netAmount: number; paidAt: string | null }) {
+  return callBot('/bot/notify-lxpay', input);
+}

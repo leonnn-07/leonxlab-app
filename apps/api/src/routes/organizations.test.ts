@@ -38,10 +38,14 @@ describe('organization access and guest download links', () => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ['downloadable-product', 'downloadable-product', 'Test App', 'Test downloadable product', 'Utilities', 'Windows', '1.0.0', 0, 'IDR', 'published', '[]', '[]', 0, now, now],
     );
+    // Guest download tickets require sourceType 'storage' (issueGuestTicket rejects 'url' with 409).
+    // Seed a real file into the local private storage dir so the ticket flow can open it without R2.
+    const { savePrivateFile } = await import('../services/storageService.js');
+    await savePrivateFile('test-installer.exe', Buffer.from('test installer file'));
     await db.run(
       `INSERT INTO product_downloads (productId, version, fileName, fileSize, sourceType, sourceRef, access, downloads, updatedAt)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ['downloadable-product', '1.0.0', 'test-installer.exe', null, 'url', 'https://download.example.test/test-installer.exe', 'granted', 0, now],
+      ['downloadable-product', '1.0.0', 'test-installer.exe', null, 'storage', 'test-installer.exe', 'granted', 0, now],
     );
 
     const app = express();

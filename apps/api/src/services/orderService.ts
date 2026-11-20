@@ -130,7 +130,7 @@ async function createGopayPayment(db: Db, order: any) {
   await db.run(
     `INSERT INTO payments (id, orderId, provider, status, amount, currency, qrCode, metadata, createdAt, updatedAt, providerRef, method, fee, totalPayment, expiresAt)
      VALUES (?, ?, 'gopay', 'PENDING', ?, 'IDR', ?, '{}', ?, ?, ?, 'qris', 0, ?, ?)`,
-    [randomUUID(), order.id, amount, makeDynamicQris(amount), now, now, `${order.id}:${amount}`, amount, expiresAt],
+    [randomUUID(), order.id, amount, makeDynamicQris(amount, config.qrisString), now, now, `${order.id}:${amount}`, amount, expiresAt],
   );
   await db.run("UPDATE orders SET paymentProvider = 'gopay', paymentAmount = ?, paymentExpiresAt = ?, updatedAt = ? WHERE id = ?",
     [amount, expiresAt, now, order.id]);

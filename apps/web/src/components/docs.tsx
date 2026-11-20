@@ -6,6 +6,7 @@ import { SiteLayout } from './site';
 const DOC_PAGES = [
   { href: '/docs/license-manager', label: 'API Lisensi', product: 'License Manager' },
   { href: '/docs/releasehub', label: 'API Update & Installer', product: 'ReleaseHub' },
+  { href: '/docs/lxpay', label: 'API Pembayaran', product: 'LxPay' },
   { href: '/docs/otp', label: 'API OTP', product: 'LxOTP' },
   { href: '/docs/otp/panduan', label: 'Panduan OTP', product: 'LxOTP' },
 ];

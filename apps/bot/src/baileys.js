@@ -809,6 +809,46 @@ app.post('/bot/notify-license', requireInternal, async (req, res) => {
   return res.json({ ok: true, ...results });
 });
 
+app.post('/bot/notify-lxpay', requireInternal, async (req, res) => {
+  if (!ready || !leaseHeld) return res.status(503).json({ ok: false, message: 'gateway standby' });
+  const { reference, merchantName, merchantWa, amount, amountWithCode, uniqueCode, netAmount, paidAt } = req.body || {};
+  const rupiah = (v) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(Number(v || 0));
+  let results = {};
+  try {
+    if (ownerJid) {
+      await sendMessage(ownerJid, { text: [
+        `💸 LxPay lunas: ${merchantName || '-'} — ${rupiah(amountWithCode)}`,
+        `Ref: *${reference}*`,
+        `Tagihan: ${rupiah(amount)} (kode unik ${uniqueCode ?? '-'})`,
+        `Saldo merchant +${rupiah(netAmount)}`,
+        paidAt ? `Dibayar: ${new Date(paidAt).toLocaleString('id-ID')}` : '',
+      ].filter(Boolean).join('\n') });
+      results.owner = true;
+    }
+  } catch (error) {
+    results.owner = false;
+    console.error('[bot] lxpay owner notification failed', { errorName: error?.name || 'Error' });
+  }
+  const merchantJid = toJid(merchantWa);
+  if (merchantJid) {
+    try {
+      await sendMessage(merchantJid, { text: [
+        '✅ Pembayaran LxPay diterima',
+        `Ref: *${reference}*`,
+        `Masuk: ${rupiah(netAmount)}`,
+        '',
+        'Cek dashboard: https://leonxlab.app/lxpay',
+        'Dokumentasi: https://leonxlab.app/docs/lxpay',
+      ].join('\n') });
+      results.merchant = true;
+    } catch (error) {
+      results.merchant = false;
+      console.error('[bot] lxpay merchant notification failed', { errorName: error?.name || 'Error' });
+    }
+  }
+  return res.json({ ok: true, ...results });
+});
+
 app.post('/bot/send', requireInternal, async (req, res) => {
   if (!ready || !leaseHeld) return res.status(503).json({ ok: false, message: 'gateway standby' });
   try {

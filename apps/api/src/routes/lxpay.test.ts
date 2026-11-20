@@ -11,6 +11,12 @@ import { getDb } from '@database/connection';
 import { lxpayService, computeFees, uniqueCodeWidth, LXPAY_LIMITS } from '../services/lxpayService.js';
 import { config } from '../config.js';
 
+// Imports hoist above the env assignments, so re-apply the values config captured at import time
+// (same pattern as otp.test.ts) — otherwise admin JWTs are signed with 'dev-secret' while the
+// middleware verifies with process.env.JWT_SECRET and every authed request 401s.
+config.jwtSecret = process.env.JWT_SECRET || config.jwtSecret;
+config.qrisString = process.env.QRIS_STRING || config.qrisString;
+
 const db = getDb();
 let server: any;
 let base = '';
