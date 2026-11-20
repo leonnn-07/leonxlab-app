@@ -45,6 +45,41 @@ Do not treat the deployment as production-ready until the service is always-on, 
 
    `healthz` and `readyz` are liveness endpoints and do not expose credentials, phone numbers, or QR content.
 
+## Keeping the gateway copy in sync
+
+`leonxlab-wa-gateway/` is a self-contained copy of the files the standalone gateway service needs
+(bot, OTP routes, LxPay settlement + notifications, database connection). It is built and shipped
+independently — the Livemy/VPS deploy builds its Dockerfile at that folder's root — so shared
+sources must stay in lockstep with the main app. After editing any shared file (LxPay service,
+notify service, bot, auth middleware, QR service), run:
+
+```sh
+npm run sync:gateway
+```
+
+The script compares content (ignoring CRLF) and rewrites only files that actually changed; commit
+and push both folders together afterwards. The gateway never imports from outside its own folder,
+so a missed sync fails at its build or boot rather than diverging silently in production.
+
+### What the gateway service needs at runtime
+
+- Its own env file (see `leonxlab-wa-gateway/apps/bot/.env.example`): `WA_GATEWAY_TOKEN`,
+  `ADMIN_TOKEN`, `MAIN_API_URL=https://leonxlab.app`, `JWT_SECRET` (same value as the main app),
+  Supabase credentials, and `QRIS_STRING` for LxPay/LxOTP top-ups.
+- The same Supabase project as the main app: LxPay settlements, merchant balances, and the
+  WhatsApp session lease all live there, so both services see the same data.
+- Port: the service listens on `$PORT` (Docker maps it; a reverse proxy in front terminates TLS).
+- Health endpoints: `/healthz` (liveness) and `/readyz` (200 only while WhatsApp is connected).
+
+### Data flow between the two servers
+
+1. A LxPay transaction is settled by the main app (`leonxlab.app`, statement matching).
+2. The main app calls the gateway `POST /bot/notify-lxpay` (Bearer `WA_GATEWAY_TOKEN`) and the
+   bot notifies the owner and the merchant on WhatsApp.
+3. Order/license notifications ride the same path (`/bot/notify-license`). The gateway never
+   calls the main app's browser endpoints; it uses `/api/customers/internal/whatsapp/:phone`
+   with the internal secret for customer self-service commands.
+
 ## Main app on Heroku
 
 The root `Procfile` now contains only `web: node server.js`; the web dyno no longer starts a WhatsApp child process. Set these Config Vars in Heroku (or the main app's hosting environment):

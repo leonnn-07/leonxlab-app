@@ -23,7 +23,8 @@
     "test": "vitest run",
     "db:seed": "tsx apps/api/src/scripts/seed.ts",
     "license:seed-demo": "tsx apps/api/src/scripts/seed-demo-license.ts",
-    "releases:migrate-r2": "tsx apps/api/src/scripts/migrate-github-releases-to-r2.ts"
+    "releases:migrate-r2": "tsx apps/api/src/scripts/migrate-github-releases-to-r2.ts",
+    "sync:gateway": "node scripts/sync-wa-gateway.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.883.0",
