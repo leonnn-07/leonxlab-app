@@ -859,6 +859,29 @@ const MIGRATIONS: Migration[] = [
       await db.exec(ddl(db, 'CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(email)'));
     },
   },
+  {
+    id: 14,
+    name: 'email-reminders-and-user-email-lifecycle',
+    async up(db) {
+      // Bookkeeping so every reminder/alert email is sent exactly once per milestone.
+      await db.exec(ddl(db, `
+        CREATE TABLE IF NOT EXISTS reminder_sends (
+          id TEXT PRIMARY KEY,
+          entityType TEXT NOT NULL,
+          entityId TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          sentAt TEXT NOT NULL
+        );
+      `));
+      await db.exec(ddl(db, 'CREATE UNIQUE INDEX IF NOT EXISTS idx_reminder_unique ON reminder_sends(entityType, entityId, kind)'));
+      // Email verification + new-login detection on user accounts.
+      await addColumnIfMissing(db, 'users', 'emailVerifiedAt', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'emailVerifyToken', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'emailVerifyExpiresAt', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'lastLoginAt', 'TEXT');
+      await addColumnIfMissing(db, 'users', 'lastLoginIp', 'TEXT');
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

@@ -1,4 +1,5 @@
 import nodemailer, { type Transporter } from 'nodemailer';
+import PDFDocument from 'pdfkit';
 import { config } from '../config.js';
 
 /**
@@ -28,7 +29,7 @@ export function emailConfigured() {
   return Boolean(config.smtpHost && config.smtpUser && config.smtpPass);
 }
 
-async function send(options: { from: string; to: string; subject: string; html: string; text?: string }): Promise<SendResult> {
+async function send(options: { from: string; to: string; subject: string; html: string; text?: string; attachments?: { filename: string; content: Buffer }[] }): Promise<SendResult> {
   const mailer = getTransporter();
   if (!mailer) return { ok: false, error: 'email_not_configured' };
   try {
@@ -38,6 +39,7 @@ async function send(options: { from: string; to: string; subject: string; html: 
       subject: options.subject,
       html: options.html,
       text: options.text,
+      attachments: options.attachments,
     });
     return { ok: true, messageId: info.messageId };
   } catch (error) {
@@ -99,6 +101,52 @@ type InvoiceInput = {
 };
 
 const rupiah = (value: number) => `Rp${Number(value || 0).toLocaleString('id-ID')}`;
+
+/** A simple printable invoice PDF (attached to the invoice email for bookkeeping). */
+async function invoicePdfBuffer(input: InvoiceInput): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ size: 'A4', margin: 48 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    doc.fontSize(16).font('Helvetica-Bold').text('PT LUMINOUS LEON LABS', { continued: false });
+    doc.font('Helvetica').fontSize(9).fillColor('#5d5d5d').text('www.leonxlab.app — support@leonxlab.app');
+    doc.moveDown(1.5);
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#1b1b1b').text('INVOICE');
+    doc.font('Helvetica').fontSize(10).fillColor('#5d5d5d')
+      .text(`Referensi: ${input.orderId.slice(0, 8).toUpperCase()}`)
+      .text(`Tanggal: ${new Date().toLocaleDateString('id-ID', { dateStyle: 'long' })}`);
+    doc.moveDown();
+    doc.font('Helvetica-Bold').fontSize(11).fillColor('#1b1b1b').text(`Kepada: ${input.customerName}`);
+    doc.font('Helvetica').fontSize(10).fillColor('#5d5d5d').text(input.to);
+    doc.moveDown(1.5);
+
+    const row = (label: string, value: string, bold = false) => {
+      doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(10).fillColor('#1b1b1b').text(label, { continued: true });
+      doc.text(value, { align: 'right', continued: false });
+    };
+    doc.moveTo(48, doc.y).lineTo(547, doc.y).lineWidth(0.5).strokeColor('#dddddd').stroke();
+    doc.moveDown(0.5);
+    row('Produk', input.productName);
+    row('Paket', input.planLabel);
+    row('Subtotal', rupiah(input.amount));
+    if (input.fee > 0) row('Biaya layanan', rupiah(input.fee));
+    row('Total', rupiah(input.total), true);
+    doc.moveDown(0.5);
+    doc.moveTo(48, doc.y).lineTo(547, doc.y).lineWidth(0.5).strokeColor('#dddddd').stroke();
+    doc.moveDown();
+    if (input.expiresAt) {
+      doc.fontSize(10).fillColor('#5d5d5d').text(`Selesaikan pembayaran sebelum ${new Date(input.expiresAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}.`);
+      doc.moveDown(0.5);
+    }
+    doc.font('Helvetica-Bold').fontSize(10).fillColor('#005fb8').text('Bayar online:', { continued: true }).font('Helvetica').text(input.payUrl, { link: input.payUrl });
+    doc.moveDown(2);
+    doc.font('Helvetica').fontSize(8).fillColor('#8a8a8a').text('Invoice ini dihasilkan otomatis oleh sistem LeonXLab. Butuh bantuan? support@leonxlab.app');
+    doc.end();
+  });
+}
 
 /** Order invoice: sent when the order is created, with the payment link and the item table. */
 export async function sendInvoiceEmail(input: InvoiceInput) {
