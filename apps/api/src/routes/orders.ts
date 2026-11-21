@@ -22,6 +22,7 @@ orderRoutes.post('/checkout', checkoutLimiter, asyncRoute(async (req, res) => {
     title: z.string().trim().min(2).max(160),
     organizer: z.string().trim().min(2).max(160),
     waNumber: z.string().min(8).max(20),
+    email: z.string().trim().max(160).optional(),
     customerName: z.string().trim().max(120).optional(),
     renewRef: z.string().regex(/^rh_[0-9a-f]{12}$/).optional(),
   }).safeParse(req.body);

@@ -261,6 +261,7 @@ export function SiteFooter() {
     { title: 'Dukungan', links: [
       { href: '/orders', label: 'Lacak pesanan' },
       { href: '/account', label: 'Akun & lisensi' },
+      { href: '/faq', label: 'Pertanyaan umum' },
       { href: `https://wa.me/${csWhatsapp}`, label: 'WhatsApp CS', detail: localPhone(csWhatsapp), external: true },
       { href: '/input', label: 'Fabiola Input App' },
     ] },

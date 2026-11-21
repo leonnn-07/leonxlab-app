@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
 
-type PendingOtp = { phone: string; resendAt: number };
+type Channel = 'whatsapp' | 'email';
+type PendingOtp = { channel: Channel; contact: string; resendAt: number };
 const PENDING_OTP_KEY = 'leonxlab_otp_pending';
 
 function readPendingOtp(): PendingOtp | null {
   try {
     const value = localStorage.getItem(PENDING_OTP_KEY);
     if (!value) return null;
-    const pending = JSON.parse(value) as PendingOtp;
-    return typeof pending.phone === 'string' && typeof pending.resendAt === 'number' ? pending : null;
+    const pending = JSON.parse(value) as Partial<PendingOtp> & { phone?: string };
+    // Older pending entries only had { phone, resendAt }: treat them as WhatsApp.
+    const channel: Channel = pending.channel === 'email' ? 'email' : 'whatsapp';
+    const contact = typeof pending.contact === 'string' ? pending.contact : typeof pending.phone === 'string' ? pending.phone : '';
+    return contact && typeof pending.resendAt === 'number' ? { channel, contact, resendAt: pending.resendAt } : null;
   } catch {
     return null;
   }
@@ -20,15 +24,31 @@ function formatCountdown(seconds: number) {
   return `${minutes}:${String(remainder).padStart(2, '0')}`;
 }
 
-/** WhatsApp OTP sign-in (creates the account on first use). */
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
+
+/**
+ * Sign-in with a 6-digit OTP over WhatsApp (primary) or email (backup when the
+ * WhatsApp gateway is down, or when the user prefers email). First-time WhatsApp
+ * visitors register with their WhatsApp number and an email address.
+ */
 export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: () => void; title?: string }) {
-  const [phone, setPhone] = useState(() => readPendingOtp()?.phone || localStorage.getItem('leonxlab_phone') || '');
+  const pending = readPendingOtp();
+  const [channel, setChannel] = useState<Channel>(() => pending?.channel || 'whatsapp');
+  const [phone, setPhone] = useState(() => (pending?.channel !== 'email' ? pending?.contact : '') || localStorage.getItem('leonxlab_phone') || '');
+  const [email, setEmail] = useState(() => (pending?.channel === 'email' ? pending?.contact : '') || '');
   const [otp, setOtp] = useState('');
-  const [sent, setSent] = useState(() => Boolean(readPendingOtp()));
-  const [resendAt, setResendAt] = useState(() => readPendingOtp()?.resendAt || 0);
-  const [secondsLeft, setSecondsLeft] = useState(() => Math.max(0, Math.ceil(((readPendingOtp()?.resendAt || 0) - Date.now()) / 1000)));
+  const [sent, setSent] = useState(() => Boolean(pending));
+  const [resendAt, setResendAt] = useState(() => pending?.resendAt || 0);
+  const [secondsLeft, setSecondsLeft] = useState(() => Math.max(0, Math.ceil(((pending?.resendAt || 0) - Date.now()) / 1000)));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  // Registration (WhatsApp channel): the OTP proved the number, name + email complete the account.
+  const [registering, setRegistering] = useState(false);
+  const [regName, setRegName] = useState('');
+  const [regEmail, setRegEmail] = useState('');
+
+  const contact = channel === 'whatsapp' ? phone : email;
+  const contactValid = channel === 'whatsapp' ? phone.replace(/\D/g, '').length >= 9 : isEmail(email);
 
   useEffect(() => {
     const updateCountdown = () => setSecondsLeft(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
@@ -38,34 +58,40 @@ export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: 
     return () => window.clearInterval(timer);
   }, [resendAt, sent]);
 
-  function rememberPendingPhone(targetPhone: string, seconds: number) {
-    const next = { phone: targetPhone, resendAt: Date.now() + seconds * 1000 };
+  function rememberPendingOtp(target: Channel, targetContact: string, seconds: number) {
+    const next = { channel: target, contact: targetContact, resendAt: Date.now() + seconds * 1000 };
     localStorage.setItem(PENDING_OTP_KEY, JSON.stringify(next));
     setResendAt(next.resendAt);
     setSecondsLeft(seconds);
+  }
+
+  function body() {
+    return channel === 'whatsapp' ? { phone } : { email: email.trim() };
   }
 
   async function request() {
     setBusy(true);
     setMessage('');
     try {
-      const response = await fetch('/api/auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone }) });
-      const body = await response.json();
-      if (!response.ok || !body.ok) {
-        if (response.status === 429 && Number(body.retryAfterSeconds) > 0) {
-          const retryAfterSeconds = Number(body.retryAfterSeconds);
+      const response = await fetch('/api/auth/request-otp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body()) });
+      const result = await response.json();
+      if (!response.ok || !result.ok) {
+        if (response.status === 429 && Number(result.retryAfterSeconds) > 0) {
+          const retryAfterSeconds = Number(result.retryAfterSeconds);
           setSent(true);
           setOtp('');
-          rememberPendingPhone(body.phone || phone, retryAfterSeconds);
+          rememberPendingOtp(channel, result.phone || result.email || contact, retryAfterSeconds);
         }
-        throw new Error(body.message || 'Gagal mengirim OTP');
+        throw new Error(result.message || 'Gagal mengirim OTP');
       }
-      const targetPhone = body.phone || phone;
-      setPhone(targetPhone);
+      const delivered: Channel = result.channel === 'email' ? 'email' : channel;
+      const targetContact = (delivered === 'email' ? result.email : result.phone) || contact;
+      setChannel(delivered);
+      if (delivered === 'whatsapp') setPhone(result.phone || phone); else setEmail(result.email || email);
       setSent(true);
       setOtp('');
-      rememberPendingPhone(targetPhone, Number(body.resendAfterSeconds) || 60);
-      setMessage('Kode OTP dikirim ke WhatsApp Anda.');
+      rememberPendingOtp(delivered, targetContact, Number(result.resendAfterSeconds) || 60);
+      setMessage(result.message || (delivered === 'email' ? 'Kode OTP dikirim ke email Anda.' : 'Kode OTP dikirim ke WhatsApp Anda.'));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Gagal mengirim OTP');
     } finally {
@@ -77,14 +103,20 @@ export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: 
     setBusy(true);
     setMessage('');
     try {
-      let response = await fetch('/api/auth/login', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone, otp }) });
-      let body = await response.json();
-      if (response.status === 401 && /belum terdaftar/i.test(body.message || '')) {
-        response = await fetch('/api/auth/register', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone, otp, name: 'Pelanggan' }) });
-        body = await response.json();
+      const response = await fetch('/api/auth/login', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body(), otp }) });
+      const result = await response.json();
+      if (response.status === 401 && /belum terdaftar/i.test(result.message || '')) {
+        if (channel === 'whatsapp') {
+          // The number is new: finish registration with name + email (the OTP stays valid).
+          setRegistering(true);
+          setBusy(false);
+          setMessage('Nomor ini belum terdaftar. Lengkapi nama dan email untuk membuat akun.');
+          return;
+        }
+        throw new Error('Email belum terdaftar. Masuk dengan nomor WhatsApp terlebih dahulu untuk mendaftar.');
       }
-      if (!response.ok || !body.ok) throw new Error(body.message || 'Login gagal');
-      localStorage.setItem('leonxlab_phone', phone);
+      if (!response.ok || !result.ok) throw new Error(result.message || 'Login gagal');
+      localStorage.setItem('leonxlab_phone', result.user?.phone || (channel === 'whatsapp' ? phone : ''));
       localStorage.removeItem(PENDING_OTP_KEY);
       onDone();
     } catch (error) {
@@ -94,8 +126,26 @@ export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: 
     }
   }
 
-  function editPhone() {
+  async function register() {
+    setBusy(true);
     setMessage('');
+    try {
+      const response = await fetch('/api/auth/register', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: regName.trim(), phone, email: regEmail.trim(), otp }) });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.message || 'Registrasi gagal');
+      localStorage.setItem('leonxlab_phone', result.user?.phone || phone);
+      localStorage.removeItem(PENDING_OTP_KEY);
+      onDone();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Registrasi gagal');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editContact() {
+    setMessage('');
+    setRegistering(false);
     setSent(false);
     setOtp('');
     setResendAt(0);
@@ -103,19 +153,63 @@ export function OtpLogin({ onDone, title = 'Masuk dengan WhatsApp' }: { onDone: 
     localStorage.removeItem(PENDING_OTP_KEY);
   }
 
+  function switchChannel(next: Channel) {
+    if (next === channel) return;
+    editContact();
+    setChannel(next);
+  }
+
+  // ── Registration step (new WhatsApp number) ─────────────────────────────────
+  if (registering) {
+    return (
+      <form onSubmit={(e) => { e.preventDefault(); void register(); }} className="card mx-auto max-w-md p-6 sm:p-8">
+        <h1 className="mt-4 text-2xl font-extrabold">Buat akun</h1>
+        <p className="mt-1 text-sm text-slate-600">Nomor <b>{phone}</b> sudah terverifikasi. Lengkapi nama dan email untuk menyelesaikan pendaftaran.</p>
+        <div className="mt-6 space-y-3">
+          <div><label className="label" htmlFor="reg-name">Nama</label><input id="reg-name" className="input" value={regName} autoFocus minLength={2} maxLength={60} placeholder="Nama Anda atau acara" onChange={(e) => setRegName(e.target.value)} /></div>
+          <div><label className="label" htmlFor="reg-email">Email</label><input id="reg-email" className="input" type="email" value={regEmail} placeholder="nama@email.com" onChange={(e) => setRegEmail(e.target.value)} /></div>
+        </div>
+        <p className="mt-3 text-[13px] text-slate-600">Email dipakai untuk OTP cadangan, invoice, dan bukti pembayaran.</p>
+        <button disabled={busy || regName.trim().length < 2 || !isEmail(regEmail)} className="btn-primary btn-lg mt-6 w-full">Daftar &amp; masuk</button>
+        <button type="button" className="btn-ghost mt-2 w-full" disabled={busy} onClick={() => { setRegistering(false); setMessage(''); }}>Kembali</button>
+        {message && <p className="mt-4 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700">{message}</p>}
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={(e) => { e.preventDefault(); void (sent ? verify() : request()); }} className="card mx-auto max-w-md p-6 sm:p-8">
       <h1 className="mt-4 text-2xl font-extrabold">{title}</h1>
-      <p className="mt-1 text-sm text-slate-600">Gunakan nomor WhatsApp yang dipakai saat membeli.</p>
-      <div className="mt-6 space-y-3">
-        <div><label className="label" htmlFor="otp-phone">Nomor WhatsApp</label><input id="otp-phone" className="input" value={phone} disabled={sent} inputMode="tel" placeholder="0812xxxxxxxx" onChange={(e) => setPhone(e.target.value)} /></div>
+      <p className="mt-1 text-sm text-slate-600">{channel === 'whatsapp' ? 'Gunakan nomor WhatsApp yang dipakai saat membeli.' : 'Kode OTP dikirim ke email terdaftar akun Anda.'}</p>
+
+      <div className="mt-4 grid grid-cols-2 rounded-xl bg-slate-100 p-1" role="tablist" aria-label="Kanal OTP">
+        {(['whatsapp', 'email'] as const).map((option) => (
+          <button
+            key={option}
+            type="button"
+            role="tab"
+            aria-selected={channel === option}
+            disabled={busy}
+            onClick={() => switchChannel(option)}
+            className={`rounded-lg px-3 py-2 text-sm font-semibold transition-colors ${channel === option ? 'bg-white text-[color:var(--ink)] shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+          >
+            {option === 'whatsapp' ? 'WhatsApp' : 'Email'}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 space-y-3">
+        {channel === 'whatsapp'
+          ? <div><label className="label" htmlFor="otp-phone">Nomor WhatsApp</label><input id="otp-phone" className="input" value={phone} disabled={sent} inputMode="tel" placeholder="0812xxxxxxxx" onChange={(e) => setPhone(e.target.value)} /></div>
+          : <div><label className="label" htmlFor="otp-email">Email</label><input id="otp-email" className="input" type="email" value={email} disabled={sent} placeholder="nama@email.com" onChange={(e) => setEmail(e.target.value)} /></div>}
         {sent && <div><label className="label" htmlFor="otp-code">Kode OTP</label><input id="otp-code" className="input font-mono text-lg tracking-[0.4em]" value={otp} autoFocus inputMode="numeric" placeholder="••••••" onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))} /></div>}
       </div>
       {sent && secondsLeft > 0 && <p className="mt-4 text-center text-sm text-slate-600">Kirim ulang kode tersedia dalam {formatCountdown(secondsLeft)}.</p>}
-      <button disabled={busy || (sent ? otp.length !== 6 : phone.replace(/\D/g, '').length < 9)} className="btn-primary btn-lg mt-6 w-full">{sent ? 'Masuk' : 'Kirim kode OTP'}</button>
+      <button disabled={busy || (sent ? otp.length !== 6 : !contactValid)} className="btn-primary btn-lg mt-6 w-full">{sent ? 'Masuk' : 'Kirim kode OTP'}</button>
       {sent && secondsLeft === 0 && <button type="button" className="btn-ghost mt-2 w-full" disabled={busy} onClick={() => void request()}>Kirim ulang kode OTP</button>}
-      {sent && <button type="button" className="btn-ghost mt-2 w-full" disabled={busy} onClick={editPhone}>Ubah nomor WhatsApp</button>}
+      {sent && <button type="button" className="btn-ghost mt-2 w-full" disabled={busy} onClick={editContact}>Ubah {channel === 'whatsapp' ? 'nomor WhatsApp' : 'email'}</button>}
       {message && <p className="mt-4 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700">{message}</p>}
+      <p className="mt-4 text-center text-[13px] text-slate-500">Belum punya akun? Masuk dengan nomor WhatsApp untuk mendaftar.</p>
     </form>
   );
 }

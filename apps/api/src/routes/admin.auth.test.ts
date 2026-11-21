@@ -97,7 +97,7 @@ describe('admin auth guard', () => {
       const registerResponse = await fetch(`http://127.0.0.1:${port}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: 'Noel', phone, otp: registerOtpData.otp }),
+        body: JSON.stringify({ name: 'Noel', phone, email: 'noel@example.com', otp: registerOtpData.otp }),
       });
 
       expect(registerResponse.status).toBe(200);

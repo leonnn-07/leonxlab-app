@@ -61,6 +61,14 @@ export const config = {
     fasypay: (process.env.LXPAY_FASYPAY_MERCHANT_ID && process.env.LXPAY_FASYPAY_SECRET) || '',
   },
 
+  // ── Transactional email (Resend SMTP): OTP backup + invoices ───────────────
+  // From-addresses are fixed in emailService (otp@ / notification@id.leonxlab.com).
+  smtpHost: process.env.SMTP_HOST || '',
+  smtpPort: Number(process.env.SMTP_PORT || 465),
+  smtpSecure: (process.env.SMTP_SECURE || 'true') !== 'false',
+  smtpUser: process.env.SMTP_USER || '',
+  smtpPass: process.env.SMTP_PASS || '',
+
   // ── License signing (Ed25519). Private keys live only on the server. ──────
   licenseProdPrivateKey: pem(process.env.LICENSE_PROD_PRIVATE_KEY),
   licenseDevPrivateKey: pem(process.env.LICENSE_DEV_PRIVATE_KEY),

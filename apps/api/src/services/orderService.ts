@@ -5,6 +5,8 @@ import { licenseService } from './licenseService.js';
 import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASIR_LIMITS, paymentLinkFor } from './pakasirService.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
+import { sendInvoiceEmail, sendPaymentReceiptEmail } from './emailService.js';
+import { isPlaceholderEmail } from './authService.js';
 import { lxpayService } from './lxpayService.js';
 import { lmService } from './lmService.js';
 import { rhService } from './rhService.js';
@@ -44,6 +46,9 @@ function normalizeWa(raw: string) {
 export function normalizeWaNumber(raw: string) {
   return normalizeWa(raw);
 }
+
+const normalizeEmail = (value: string) => String(value || '').trim().toLowerCase();
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 /** Finds or creates the customer row for a WhatsApp number. */
 async function ensureCustomer(db: Db, waNumber: string, name: string, company: string | null) {
@@ -141,7 +146,7 @@ export const orderService = {
     return getDb().get("SELECT * FROM products WHERE slug = ? AND status = 'published' AND storeVisible = 1", [slug]);
   },
 
-  async checkout(input: { productSlug: string; plan: PlanId; title: string; organizer: string; waNumber: string; customerName?: string; renewRef?: string }) {
+  async checkout(input: { productSlug: string; plan: PlanId; title: string; organizer: string; waNumber: string; email?: string; customerName?: string; renewRef?: string }) {
     const db = getDb();
     const product = await this.getProductBySlug(input.productSlug);
     if (!product) return { ok: false as const, status: 404, error: 'Produk tidak ditemukan' };
@@ -149,6 +154,8 @@ export const orderService = {
     if (!plan) return { ok: false as const, status: 400, error: 'Paket lisensi tidak tersedia' };
     const waNumber = normalizeWa(input.waNumber);
     if (!/^62\d{8,13}$/.test(waNumber)) return { ok: false as const, status: 400, error: 'Nomor WhatsApp tidak valid' };
+    const email = normalizeEmail(input.email || '');
+    if (email && !EMAIL_RE.test(email)) return { ok: false as const, status: 400, error: 'Alamat email tidak valid' };
     let renewRef: string | null = null;
     if (input.renewRef && product.slug === 'releasehub') {
       // Renewal of an existing ReleaseHub project (1 purchase = 1 project; renewals extend, not add).
@@ -171,15 +178,16 @@ export const orderService = {
       title: input.title,
       organizer: input.organizer,
       waNumber,
+      email: email || null,
       year: new Date().getFullYear(),
       licenseType: plan.trial ? 'Trial License' : plan.id === 'yearly' ? 'Yearly License' : 'Monthly License',
       plan: plan.id,
     };
     await db.run(
-      `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, year, licenseType, plan, renewRef, createdAt, updatedAt)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO orders (id, customerId, productId, status, total, currency, dx3Code, title, organizer, waNumber, email, year, licenseType, plan, renewRef, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [order.id, order.customerId, order.productId, order.status, order.total, order.currency, order.dx3Code, order.title, order.organizer,
-        order.waNumber, order.year, order.licenseType, order.plan, renewRef, now, now],
+        order.waNumber, order.email, order.year, order.licenseType, order.plan, renewRef, now, now],
     );
 
     let fallbackReason: string | null = null;
@@ -226,7 +234,25 @@ export const orderService = {
       if (fallbackReason) await createGopayPayment(db, order);
     }
 
-    return { ok: true as const, orderId: order.id, dx3Code: order.dx3Code, payment: await this.currentPayment(order.id), fallbackReason, lxpay: lxpayReference ? { reference: lxpayReference, amountWithCode: lxpayAmountWithCode } : null };
+    const payment = await this.currentPayment(order.id);
+
+    // Invoice by email (best-effort — checkout must not depend on email delivery).
+    if (order.email) {
+      void sendInvoiceEmail({
+        to: order.email,
+        customerName: input.customerName || input.title,
+        orderId: order.id,
+        productName: product.name,
+        planLabel: plan.label,
+        amount: order.total,
+        fee: 0,
+        total: order.total,
+        payUrl: `${config.appUrl.replace(/\/$/, '')}/orders/${order.id}`,
+        expiresAt: payment?.expiresAt || null,
+      }).catch(() => { });
+    }
+
+    return { ok: true as const, orderId: order.id, dx3Code: order.dx3Code, payment, fallbackReason, lxpay: lxpayReference ? { reference: lxpayReference, amountWithCode: lxpayAmountWithCode } : null };
   },
 
   async currentPayment(orderId: string): Promise<PaymentView | null> {
@@ -355,6 +381,18 @@ export const orderService = {
         provider: source.provider,
         kind: outcome.kind,
       });
+      // Payment receipt by email (best-effort; legacy orders without an address get WhatsApp only).
+      if (outcome.order.email && !isPlaceholderEmail(outcome.order.email)) {
+        void sendPaymentReceiptEmail({
+          to: String(outcome.order.email),
+          customerName: outcome.order.title || 'Customer',
+          orderId,
+          productName: product?.name || 'DonasiX3',
+          amount: Number(outcome.order.paymentAmount || outcome.order.total || 0),
+          compactCode: outcome.license.compactCode,
+          expiresAt: outcome.license.expiresAt || null,
+        }).catch(() => { });
+      }
     }
     if (!outcome.ok) return outcome;
     return { ok: true as const, alreadyPaid: !outcome.firstPayment, compactCode: outcome.license.compactCode, expiresAt: outcome.license.expiresAt || null };

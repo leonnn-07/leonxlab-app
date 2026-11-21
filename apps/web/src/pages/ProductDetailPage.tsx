@@ -49,6 +49,7 @@ function CheckoutDialog({ product, plans, onClose }: { product: Product; plans: 
   const [title, setTitle] = useState('');
   const [organizer, setOrganizer] = useState('');
   const [phone, setPhone] = useState(() => localStorage.getItem('leonxlab_phone') || '');
+  const [email, setEmail] = useState(() => localStorage.getItem('leonxlab_email') || '');
   const [renewRef, setRenewRef] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -67,17 +68,19 @@ function CheckoutDialog({ product, plans, onClose }: { product: Product; plans: 
     const waNumber = normalizeWA(phone.trim());
     if (title.trim().length < 2 || organizer.trim().length < 2) return setError(`Lengkapi ${copy.title.toLowerCase()} dan ${copy.org.toLowerCase()}.`);
     if (!/^62\d{8,13}$/.test(waNumber)) return setError('Nomor WhatsApp tidak valid.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return setError('Alamat email tidak valid. Invoice dikirim ke email ini.');
     if (renewRef && !/^rh_[0-9a-f]{12}$/.test(renewRef.trim())) return setError('Project ID harus berformat rh_xxxxxxxxxxxx.');
     setBusy(true);
     try {
       const response = await fetch('/api/orders/checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ productSlug: product.slug, plan: plan?.id || 'monthly', title: title.trim(), organizer: organizer.trim(), waNumber, ...(renewRef.trim() ? { renewRef: renewRef.trim() } : {}) }),
+        body: JSON.stringify({ productSlug: product.slug, plan: plan?.id || 'monthly', title: title.trim(), organizer: organizer.trim(), waNumber, email: email.trim(), ...(renewRef.trim() ? { renewRef: renewRef.trim() } : {}) }),
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.orderId) throw new Error(body.error || 'Gagal membuat pesanan');
       localStorage.setItem('leonxlab_phone', waNumber);
+      localStorage.setItem('leonxlab_email', email.trim());
       navigate(`/orders/${body.orderId}`);
     } catch (buyError) {
       setError(buyError instanceof Error ? buyError.message : 'Gagal membuat pesanan');
@@ -125,6 +128,11 @@ function CheckoutDialog({ product, plans, onClose }: { product: Product; plans: 
               <label className="label" htmlFor="f-wa">Nomor WhatsApp</label>
               <input id="f-wa" className="input" value={phone} inputMode="tel" placeholder="0812xxxxxxxx" onChange={(e) => setPhone(e.target.value)} />
               <p className="mt-1 text-xs text-[color:var(--ink-2)]">{copy.sent}</p>
+            </div>
+            <div>
+              <label className="label" htmlFor="f-email">Email</label>
+              <input id="f-email" className="input" type="email" value={email} placeholder="nama@email.com" onChange={(e) => setEmail(e.target.value)} />
+              <p className="mt-1 text-xs text-[color:var(--ink-2)]">Invoice dan bukti pembayaran dikirim ke email ini.</p>
             </div>
             {product.slug === 'releasehub' && (
               <div>

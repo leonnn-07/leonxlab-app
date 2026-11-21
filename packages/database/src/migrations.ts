@@ -850,6 +850,15 @@ const MIGRATIONS: Migration[] = [
       `));
     },
   },
+  {
+    id: 13,
+    name: 'orders-email-invoicing',
+    async up(db) {
+      // Invoice emails are sent to this address (collected at checkout); NULL for legacy orders.
+      await addColumnIfMissing(db, 'orders', 'email', 'TEXT');
+      await db.exec(ddl(db, 'CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(email)'));
+    },
+  },
 ];
 let migrated: Promise<void> | null = null;
 /**

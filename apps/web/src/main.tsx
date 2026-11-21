@@ -22,6 +22,7 @@ import { OtpDocsPage } from './pages/OtpDocsPage';
 import { OtpGuidePage } from './pages/OtpGuidePage';
 import { OrganizationsPage } from './pages/OrganizationsPage';
 import { PerseroanPage } from './pages/PerseroanPage';
+import { FaqPage } from './pages/FaqPage';
 import { CookiePolicyPage, PrivacyPolicyPage, RefundPolicyPage, TermsPage } from './pages/LegalPages';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -53,6 +54,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         <Route path="/docs/lxpay" element={<LxPayDocsPage />} />
         <Route path="/console/releasehub" element={<ReleaseHubConsolePage />} />
         <Route path="/status" element={<StatusPage />} />
+        <Route path="/faq" element={<FaqPage />} />
         <Route path="/whatsapp-setup" element={<WhatsAppSetupPage />} />
         <Route path="/lxpay" element={<LxPayPortal />} />
         <Route path="/console/otp" element={<OtpPortal />} />

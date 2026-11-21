@@ -3,7 +3,7 @@ import { AppIcon, CopyButton, SiteLayout, fileSizeLabel, type DownloadInfo } fro
 import { OtpLogin } from '../components/OtpLogin';
 import { DownloadDialog } from '../components/DownloadDialog';
 
-interface SessionUser { id: string; name: string; phone?: string; isAdmin?: boolean }
+interface SessionUser { id: string; name: string; phone?: string; email?: string; isAdmin?: boolean }
 interface Entitlement {
   id: string;
   kind: 'license' | 'license-manager' | 'releasehub' | 'app';
@@ -30,6 +30,46 @@ const STATUS: Record<Entitlement['status'], { text: string; cls: string }> = {
   expired: { text: 'Berakhir', cls: 'bg-[#fff4ce] text-[#8a5a00]' },
   revoked: { text: 'Dicabut', cls: 'bg-[#fde7e9] text-[#a4262c]' },
 };
+
+// Placeholder addresses assigned by the backend before real emails existed (phone digits / WA number).
+const isPlaceholderEmail = (email?: string | null) => !email || /^\d+@(wa\.)?leonxlab\.app$/.test(email);
+const isEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value.trim());
+
+/** Accounts without a real email are asked for one before anything else: email is the OTP
+ *  backup channel and where invoices and payment receipts are delivered. */
+function EmailGate({ user, onSaved }: { user: SessionUser; onSaved: () => void }) {
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  async function save() {
+    setBusy(true);
+    setMessage('');
+    try {
+      const response = await fetch('/api/auth/me', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: email.trim() }) });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.message || 'Gagal menyimpan email');
+      onSaved();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Gagal menyimpan email');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }} className="card mx-auto max-w-md p-6 sm:p-8">
+      <h1 className="mt-4 text-2xl font-extrabold">Tambahkan email</h1>
+      <p className="mt-1 text-sm text-slate-600">Halo{user.name ? `, ${user.name}` : ''}! Akun Anda belum memiliki alamat email. Email diperlukan untuk menerima kode OTP cadangan saat WhatsApp bermasalah, invoice, dan bukti pembayaran.</p>
+      <div className="mt-6">
+        <label className="label" htmlFor="gate-email">Alamat email</label>
+        <input id="gate-email" className="input" type="email" value={email} autoFocus placeholder="nama@email.com" onChange={(e) => setEmail(e.target.value)} />
+      </div>
+      <button disabled={busy || !isEmail(email)} className="btn-primary btn-lg mt-6 w-full">Simpan &amp; lanjutkan</button>
+      {message && <p className="mt-4 rounded-xl bg-slate-100 px-3 py-2 text-sm text-slate-700">{message}</p>}
+    </form>
+  );
+}
 
 function EntitlementRow({ item }: { item: Entitlement }) {
   const action = item.kind === 'releasehub'
@@ -64,6 +104,7 @@ export function AccountPage() {
   const [items, setItems] = useState<Entitlement[]>([]);
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [saved, setSaved] = useState('');
   const [downloading, setDownloading] = useState<Download | null>(null);
 
@@ -73,6 +114,7 @@ export function AccountPage() {
     if (!data?.user) return setUser(null);
     setUser(data.user);
     setName(data.user.name || '');
+    setEmail(isPlaceholderEmail(data.user.email) ? '' : data.user.email || '');
     const owned = await fetch('/api/customers/me/entitlements', { credentials: 'include' });
     const body = owned.ok ? await owned.json() : { items: [], downloads: [] };
     setItems(body.items || []);
@@ -80,9 +122,14 @@ export function AccountPage() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  async function saveName() {
-    const response = await fetch('/api/auth/me', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-    setSaved(response.ok ? 'Nama tersimpan' : 'Gagal menyimpan');
+  async function saveProfile() {
+    const payload: Record<string, string> = { name };
+    // Email is sent only when it is a valid non-empty address; clearing it is not allowed
+    // (email is the OTP backup channel and the invoice destination).
+    if (email.trim() !== '' && isEmail(email)) payload.email = email.trim();
+    const response = await fetch('/api/auth/me', { method: 'PATCH', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const result = await response.json().catch(() => null);
+    setSaved(response.ok && result?.ok ? 'Profil tersimpan' : result?.message || 'Gagal menyimpan');
     window.setTimeout(() => setSaved(''), 2500);
   }
 
@@ -100,7 +147,8 @@ export function AccountPage() {
       <div className="container-page max-w-5xl py-8">
         {user === undefined && <div className="h-40 animate-pulse rounded-lg bg-[#e6e6e6]" />}
         {user === null && <OtpLogin title="Masuk ke akun Anda" onDone={() => void load()} />}
-        {user && (
+        {user && isPlaceholderEmail(user.email) && <EmailGate user={user} onSaved={() => void load()} />}
+        {user && !isPlaceholderEmail(user.email) && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
@@ -150,7 +198,10 @@ export function AccountPage() {
                   <h2 className="text-base font-semibold">Profil</h2>
                   <label className="label mt-4" htmlFor="acc-name">Nama</label>
                   <input id="acc-name" className="input" value={name} onChange={(e) => setName(e.target.value)} />
-                  <button className="btn-primary mt-3 w-full" disabled={!name.trim()} onClick={() => void saveName()}>Simpan</button>
+                  <label className="label mt-3" htmlFor="acc-email">Email</label>
+                  <input id="acc-email" className="input" type="email" value={email} placeholder="nama@email.com" onChange={(e) => setEmail(e.target.value)} />
+                  <p className="mt-1 text-xs text-[color:var(--ink-3)]">Untuk OTP cadangan, invoice, dan bukti pembayaran.</p>
+                  <button className="btn-primary mt-3 w-full" disabled={!name.trim() || (email.trim() !== '' && !isEmail(email))} onClick={() => void saveProfile()}>Simpan</button>
                   {saved && <p className="mt-2 text-center text-[13px] text-[color:var(--ink-2)]">{saved}</p>}
                 </section>
                 <a href="/orders" className="card card-hover block p-5">
