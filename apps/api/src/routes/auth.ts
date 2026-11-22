@@ -20,10 +20,10 @@ const PhoneOtpRequestSchema = z.object({
 
 const RegisterSchema = z.object({
   name: z.string().min(2),
-  phone: z.string().min(8),
-  email: z.string().min(5).max(160),
+  phone: z.string().min(8).optional(),
+  email: z.string().min(5).max(160).optional(),
   otp: z.string().length(6),
-});
+}).refine((value) => Boolean(value.phone || value.email), { message: 'Nomor WhatsApp atau email wajib diisi' });
 
 const LoginSchema = z.object({
   phone: z.string().min(8).optional(),
@@ -54,7 +54,9 @@ authRoutes.post('/request-otp', otpLimiter, async (req, res) => {
 authRoutes.post('/register', loginLimiter, async (req, res) => {
   const parsed = RegisterSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ ok: false, message: 'Data registrasi tidak valid' });
+    const detail = parsed.error.errors.map((e) => `${e.path.join('.') || 'form'}: ${e.message}`).join('; ');
+    console.warn('[auth] register rejected:', detail);
+    return res.status(400).json({ ok: false, message: 'Data registrasi tidak valid', detail });
   }
 
   try {
