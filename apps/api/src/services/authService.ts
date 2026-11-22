@@ -1,11 +1,12 @@
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { getDb } from '@database/connection';
 import { config } from '../config.js';
 import { requestWaGateway } from './waGatewayClient.js';
-import { emailConfigured, sendOtpEmail } from './emailService.js';
+import { emailConfigured, sendNewLoginEmail, sendOtpEmail, sendEmailVerificationEmail } from './emailService.js';
+import { alertWaGatewayDown } from './emailSchedulerService.js';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESEND_COOLDOWNS_MS = [60_000, 3 * 60_000, 5 * 60_000];
@@ -79,10 +80,10 @@ const RequestOtpSchema = z.object({
 
 const RegisterSchema = z.object({
   name: z.string().min(2),
-  phone: z.string().min(8),
-  email: z.string().min(5).max(160),
+  phone: z.string().min(8).optional(),
+  email: z.string().min(5).max(160).optional(),
   otp: z.string().length(6),
-});
+}).refine((value) => Boolean(value.phone || value.email), { message: 'Nomor WhatsApp atau email wajib diisi' });
 
 const LoginSchema = z.object({
   phone: z.string().min(8).optional(),
@@ -170,6 +171,11 @@ const isDevOtpVisible = () => {
   return process.env.NODE_ENV !== 'production' || process.env.SHOW_DEV_OTP === 'true';
 };
 
+/** Opaque single-purpose token for email verification links. */
+function randomBytesToken() {
+  return createHash('sha256').update(randomUUID() + String(process.hrtime.bigint())).digest('hex').slice(0, 40);
+}
+
 export const authService = {
   /**
    * Sends a sign-in OTP over WhatsApp or email. Two channels, one purpose:
@@ -187,15 +193,43 @@ export const authService = {
     const email = normalizeEmail(parsed.data.email || '');
     const phone = parsed.data.phone ? normalizePhone(parsed.data.phone) : '';
 
-    // ── Email channel: the account must already exist (registration starts from WhatsApp) ──
+    // ── Email channel: works for both sign-in and sign-up (no WhatsApp needed) ──
     if (!phone) {
       if (!email || !EMAIL_RE.test(email)) {
         return { ok: false, message: 'Alamat email tidak valid' };
       }
+      if (isPlaceholderEmail(email)) {
+        return { ok: false, message: 'Alamat email tidak valid' };
+      }
       const user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
-      // Placeholder addresses are not real inboxes; treat them as "not registered by email".
-      if (!user || isPlaceholderEmail(user.email)) {
-        return { ok: false, status: 404, message: 'Email belum terdaftar. Masuk dengan nomor WhatsApp terlebih dahulu untuk mendaftar.' };
+      // Unregistered email is fine: the OTP then doubles as the sign-up code
+      // (the client shows the registration step, exactly like a new WhatsApp number).
+      if (!user) {
+        const reservation = await reserveOtpSend(email);
+        if (!reservation.ok) {
+          return { ok: false, status: 429, message: reservation.message, retryAfterSeconds: reservation.retryAfterSeconds };
+        }
+        if (!emailConfigured()) {
+          await releaseOtpSend(email, reservation.pendingToken);
+          return { ok: false, status: 503, message: 'Layanan email belum tersedia. Coba lagi nanti.' };
+        }
+        const otp = issueOtp(email);
+        const sent = await sendOtpEmail(email, otp);
+        if (!sent.ok) {
+          otpStore.delete(email);
+          await releaseOtpSend(email, reservation.pendingToken);
+          return { ok: false, status: 503, message: 'Gagal mengirim OTP via email. Coba lagi nanti.' };
+        }
+        const resendAfterSeconds = await commitOtpSend(email, reservation.pendingToken, reservation.sendCount);
+        return {
+          ok: true,
+          message: 'Email belum terdaftar — OTP pendaftaran dikirim ke email Anda.',
+          otp: isDevOtpVisible() ? otp : undefined,
+          channel: 'email',
+          email,
+          registered: false,
+          resendAfterSeconds,
+        };
       }
       const reservation = await reserveOtpSend(email);
       if (!reservation.ok) {
@@ -219,6 +253,7 @@ export const authService = {
         otp: isDevOtpVisible() ? otp : undefined,
         channel: 'email',
         email,
+        registered: true,
         resendAfterSeconds,
       };
     }
@@ -236,6 +271,7 @@ export const authService = {
     const otp = issueOtp(phone);
     const delivery = await sendOtpViaWhatsApp(phone, otp);
     if (!delivery.ok) {
+      alertWaGatewayDown(delivery.message || 'send-otp gagal');
       const user = await db.get('SELECT * FROM users WHERE phone = ?', [phone]);
       if (user && !isPlaceholderEmail(user.email) && emailConfigured()) {
         const userEmail = normalizeEmail(user.email);
@@ -284,51 +320,116 @@ export const authService = {
     };
   },
 
+  /**
+   * Registration works from either channel: email-first (no WhatsApp needed) or
+   * WhatsApp-first. The OTP proved ownership of whichever contact was used; the
+   * other contact, when provided, is stored and can be verified later.
+   */
   async register(input: unknown) {
     const parsed = RegisterSchema.safeParse(input);
     if (!parsed.success) {
       return { ok: false, message: 'Data registrasi tidak valid' };
     }
 
-    const phone = normalizePhone(parsed.data.phone);
-    const email = normalizeEmail(parsed.data.email);
-    if (!email || !EMAIL_RE.test(email) || isPlaceholderEmail(email)) {
-      return { ok: false, message: 'Alamat email tidak valid' };
-    }
-    if (!checkOtp(phone, parsed.data.otp)) {
-      return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
+    const db = getDb();
+    const email = parsed.data.email ? normalizeEmail(parsed.data.email) : '';
+    const phone = parsed.data.phone ? normalizePhone(parsed.data.phone) : '';
+
+    if (phone) {
+      if (!isValidOtpTarget(phone)) return { ok: false, message: 'Nomor telepon tidak valid' };
+      if (!checkOtp(phone, parsed.data.otp)) {
+        return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
+      }
+      const existing = await db.get('SELECT id FROM users WHERE phone = ?', [phone]);
+      if (existing) {
+        otpStore.delete(phone);
+        return { ok: false, message: 'Akun sudah terdaftar. Silakan login dengan OTP.' };
+      }
+    } else {
+      if (!email || !EMAIL_RE.test(email) || isPlaceholderEmail(email)) {
+        return { ok: false, message: 'Alamat email tidak valid' };
+      }
+      if (!checkOtp(email, parsed.data.otp)) {
+        return { ok: false, message: 'OTP tidak valid atau sudah kedaluwarsa' };
+      }
     }
 
-    const db = getDb();
-    const existing = await db.get('SELECT id FROM users WHERE phone = ?', [phone]);
-    if (existing) {
-      otpStore.delete(phone);
-      return { ok: false, message: 'Akun sudah terdaftar. Silakan login dengan OTP.' };
-    }
-    const emailTaken = await db.get('SELECT id FROM users WHERE email = ?', [email]);
-    if (emailTaken) {
-      return { ok: false, message: 'Email sudah dipakai akun lain. Gunakan email yang berbeda.' };
+    if (email) {
+      const emailTaken = await db.get('SELECT id FROM users WHERE email = ?', [email]);
+      if (emailTaken) {
+        return { ok: false, message: 'Email sudah dipakai akun lain. Gunakan email yang berbeda.' };
+      }
     }
 
     const role = phone === OWNER_PHONE ? 'owner' : 'user';
     const userId = randomUUID();
+    const now = new Date().toISOString();
+    // Legacy columns are NOT NULL + UNIQUE: email-first accounts get a unique synthetic
+    // address as the database identity until they add a real email via the account page.
+    const identityEmail = email || `${userId.slice(0, 8)}@leonxlab.app`;
     const passwordHash = await bcrypt.hash(parsed.data.otp, 10);
     await db.run(
-      'INSERT INTO users (id, email, phone, passwordHash, role, name, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [userId, email, phone, passwordHash, role, parsed.data.name, new Date().toISOString()],
+      'INSERT INTO users (id, email, phone, passwordHash, role, name, createdAt, emailVerifiedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [userId, identityEmail, phone || null, passwordHash, role, parsed.data.name, now, email ? now : null],
     );
-    otpStore.delete(phone);
+    otpStore.delete(phone || email);
 
-    const token = jwt.sign({ sub: userId, role, phone }, config.jwtSecret, { expiresIn: '30d' });
+    const token = jwt.sign({ sub: userId, role, phone: phone || null }, config.jwtSecret, { expiresIn: '30d' });
     return {
       ok: true,
       token,
-      user: { id: userId, phone, email, name: parsed.data.name, role },
+      user: { id: userId, phone: phone || null, email: identityEmail, name: parsed.data.name, role },
       message: 'Akun berhasil dibuat',
     };
   },
 
-  async login(input: unknown) {
+  /**
+   * Issues a 24h verification link for a real address on file. Called from PATCH /me
+   * when the email changes and from the forced-email step.
+   */
+  async requestEmailVerification(userId: string, email: string) {
+    const normalized = normalizeEmail(email);
+    if (!normalized || !EMAIL_RE.test(normalized) || isPlaceholderEmail(normalized)) {
+      return { ok: false as const, message: 'Alamat email tidak valid' };
+    }
+    const db = getDb();
+    const taken = await db.get('SELECT id FROM users WHERE email = ? AND id != ?', [normalized, userId]);
+    if (taken) return { ok: false as const, message: 'Email sudah dipakai akun lain' };
+    const user = await db.get('SELECT name FROM users WHERE id = ?', [userId]);
+    if (!user) return { ok: false as const, message: 'Akun tidak ditemukan' };
+    if (!emailConfigured()) return { ok: false as const, message: 'Layanan email belum tersedia. Coba lagi nanti.' };
+
+    const token = randomBytesToken();
+    await db.run('UPDATE users SET emailVerifyToken = ?, emailVerifyExpiresAt = ? WHERE id = ?', [token, new Date(Date.now() + 24 * 3600_000).toISOString(), userId]);
+    const verifyUrl = `${config.appUrl.replace(/\/$/, '')}/account?verify=${token}`;
+    const sent = await sendEmailVerificationEmail({ to: normalized, name: user.name, verifyUrl });
+    if (!sent.ok) return { ok: false as const, message: 'Gagal mengirim email verifikasi. Coba lagi nanti.' };
+    return { ok: true as const, email: normalized };
+  },
+
+  /** Consumes a verification token and marks the address as owned. */
+  async verifyEmail(token: string) {
+    const db = getDb();
+    const user = await db.get("SELECT id FROM users WHERE emailVerifyToken = ? AND emailVerifyExpiresAt IS NOT NULL AND emailVerifyExpiresAt > ?", [token, new Date().toISOString()]);
+    if (!user) return { ok: false as const, message: 'Tautan verifikasi tidak valid atau sudah kedaluwarsa' };
+    await db.run('UPDATE users SET emailVerifiedAt = ?, emailVerifyToken = NULL, emailVerifyExpiresAt = NULL WHERE id = ?', [new Date().toISOString(), user.id]);
+    return { ok: true as const };
+  },
+
+  /** Records the login and emails the user when it comes from an IP they have not used before. */
+  async recordLogin(user: { id: string; email: string | null }, meta: { ip?: string | null; userAgent?: string | null }) {
+    if (!user.email || isPlaceholderEmail(user.email)) return;
+    const db = getDb();
+    const ip = meta.ip || null;
+    const previous = await db.get('SELECT lastLoginIp FROM users WHERE id = ?', [user.id]);
+    await db.run('UPDATE users SET lastLoginAt = ?, lastLoginIp = ? WHERE id = ?', [new Date().toISOString(), ip, user.id]);
+    // Only ping on a genuinely new source IP; null (unknown) never alerts.
+    if (ip && previous?.lastLoginIp && previous.lastLoginIp !== ip) {
+      void sendNewLoginEmail({ to: user.email, ip, userAgent: meta.userAgent || null, at: new Date().toISOString() }).catch(() => { });
+    }
+  },
+
+  async login(input: unknown, meta?: { ip?: string | null; userAgent?: string | null }) {
     const parsed = LoginSchema.safeParse(input);
     if (!parsed.success) {
       return { ok: false, message: 'Nomor WhatsApp atau email + OTP diperlukan' };
@@ -353,6 +454,7 @@ export const authService = {
 
     otpStore.delete(contact);
     const token = jwt.sign({ sub: user.id, role: user.role || 'user', phone: user.phone }, config.jwtSecret, { expiresIn: '30d' });
+    void authService.recordLogin({ id: user.id, email: user.email }, { ip: meta?.ip, userAgent: meta?.userAgent });
     return {
       ok: true,
       token,

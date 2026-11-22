@@ -183,12 +183,14 @@ export async function sendInvoiceEmail(input: InvoiceInput) {
     <p style="color:${MUTED};font-size:13px;margin-top:16px;">Atau salin tautan ini ke browser:<br><span style="color:${BRAND};word-break:break-all;">${input.payUrl}</span></p>`,
     'Invoice ini dikirim otomatis setelah pesanan dibuat. Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
   );
+  const pdf = await invoicePdfBuffer(input).catch(() => null);
   return send({
     from: 'Notification LeonXLab <notification@id.leonxlab.com>',
     to: input.to,
     subject: `[LeonXLab] Invoice ${input.productName} — ${rupiah(input.total)}`,
     html,
     text: `Invoice ${input.productName}: total ${rupiah(input.total)}. Bayar di ${input.payUrl}`,
+    attachments: pdf ? [{ filename: `invoice-${input.orderId.slice(0, 8).toUpperCase()}.pdf`, content: pdf }] : undefined,
   });
 }
 
@@ -217,5 +219,158 @@ export async function sendPaymentReceiptEmail(input: {
     subject: `[LeonXLab] Pembayaran diterima — ${input.productName}`,
     html,
     text: `Pembayaran ${input.productName} diterima. ${input.compactCode ? `Kode lisensi: ${input.compactCode}.` : ''} Detail: ${config.appUrl}/orders/${input.orderId}`,
+  });
+}
+
+const actionButton = (href: string, label: string) =>
+  `<a href="${href}" style="display:inline-block;background:${BRAND};color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;padding:11px 22px;border-radius:6px;margin-top:12px;">${label}</a>`;
+
+const formatDate = (iso: string) => new Date(iso).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+
+/** Renewal reminder for subscriptions (License Manager / ReleaseHub), 7 days and 1 day before expiry. */
+export async function sendRenewalReminderEmail(input: { to: string; customerName: string; productName: string; identifier: string; expiresAt: string; daysLeft: number }) {
+  const heading = input.daysLeft <= 1 ? 'Langganan Anda berakhir besok' : 'Langganan Anda segera berakhir';
+  const html = shell(
+    heading,
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Halo ${input.customerName},</p>
+    <p style="color:${MUTED};font-size:14px;margin:4px 0 0;">Langganan <b style="color:${INK};">${input.productName}</b> (${input.identifier}) akan berakhir pada <b style="color:${INK};">${formatDate(input.expiresAt)}</b>.</p>
+    <p style="color:${MUTED};font-size:14px;margin:8px 0 0;">Perpanjang sekarang agar layanan tidak terputus.</p>
+    ${actionButton(`${config.appUrl.replace(/\/$/, '')}/store`, 'Perpanjang di toko')}`,
+    'Email pengingat dikirim otomatis. Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: `[LeonXLab] ${heading} — ${input.productName}`,
+    html,
+    text: `${input.productName} (${input.identifier}) berakhir ${formatDate(input.expiresAt)}. Perpanjang: ${config.appUrl}/store`,
+  });
+}
+
+/** Nudge to finish an unpaid order ~15 minutes before the payment window closes. */
+export async function sendInvoiceReminderEmail(input: { to: string; orderId: string; productName: string; total: number; payUrl: string; expiresAt: string | null }) {
+  const ref = input.orderId.slice(0, 8).toUpperCase();
+  const html = shell(
+    'Pesanan Anda menunggu pembayaran',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Pesanan <b style="color:${INK};">${input.productName}</b> (${ref}) sebesar <b style="color:${INK};">${rupiah(input.total)}</b> belum dibayar.</p>
+    ${input.expiresAt ? `<p style="color:${MUTED};font-size:14px;margin:4px 0 0;">Selesaikan pembayaran sebelum ${new Date(input.expiresAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })} agar pesanan tidak kadaluarsa.</p>` : ''}
+    ${actionButton(input.payUrl, 'Bayar sekarang')}`,
+    'Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: `[LeonXLab] Menunggu pembayaran — ${input.productName} (${rupiah(input.total)})`,
+    html,
+    text: `Pesanan ${input.productName} (${rupiah(input.total)}) menunggu pembayaran. Bayar di ${input.payUrl}`,
+  });
+}
+
+/** Confirmation link proving the mailbox actually belongs to the account. */
+export async function sendEmailVerificationEmail(input: { to: string; name?: string | null; verifyUrl: string }) {
+  const html = shell(
+    'Verifikasi alamat email Anda',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Halo ${input.name || 'pengguna'},</p>
+    <p style="color:${MUTED};font-size:14px;margin:4px 0 0;">Gunakan tautan di bawah untuk memverifikasi <b style="color:${INK};">${input.to}</b> sebagai email akun LeonXLab Anda. Tautan berlaku 24 jam.</p>
+    ${actionButton(input.verifyUrl, 'Verifikasi email')}
+    <p style="color:${MUTED};font-size:13px;margin-top:16px;">Atau salin tautan ini ke browser:<br><span style="color:${BRAND};word-break:break-all;">${input.verifyUrl}</span></p>`,
+    'Jika Anda tidak melakukan ini, abaikan email ini. Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: '[LeonXLab] Verifikasi email Anda',
+    html,
+    text: `Verifikasi email akun LeonXLab Anda: ${input.verifyUrl}`,
+  });
+}
+
+/** Heads-up that the account was just signed in (sent only when the source IP changed). */
+export async function sendNewLoginEmail(input: { to: string; ip?: string | null; userAgent?: string | null; at: string }) {
+  const html = shell(
+    'Login baru ke akun Anda',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Akun dengan email <b style="color:${INK};">${input.to}</b> baru saja masuk.</p>
+    <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">
+      <tr><td style="padding:8px 0;color:${MUTED};">Waktu</td><td style="padding:8px 0;text-align:right;color:${INK};">${new Date(input.at).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</td></tr>
+      ${input.ip ? `<tr><td style="padding:8px 0;color:${MUTED};">Alamat IP</td><td style="padding:8px 0;text-align:right;color:${INK};font-family:monospace;">${input.ip}</td></tr>` : ''}
+      ${input.userAgent ? `<tr><td style="padding:8px 0;color:${MUTED};">Perangkat</td><td style="padding:8px 0;text-align:right;color:${INK};">${String(input.userAgent).slice(0, 120)}</td></tr>` : ''}
+    </table>
+    <p style="color:${MUTED};font-size:13px;margin-top:8px;">Bukan Anda? Segera hubungi <a href="mailto:support@leonxlab.app" style="color:${BRAND};">support@leonxlab.app</a>.</p>`,
+    'Email keamanan dikirim otomatis. Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: '[LeonXLab] Login baru terdeteksi',
+    html,
+    text: `Login baru ${new Date(input.at).toLocaleString('id-ID')}${input.ip ? ` dari IP ${input.ip}` : ''}.`,
+  });
+}
+
+/** Confirms the order was cancelled before payment (self-service cancellation). */
+export async function sendOrderCancelledEmail(input: { to: string; orderId: string; productName: string }) {
+  const ref = input.orderId.slice(0, 8).toUpperCase();
+  const html = shell(
+    'Pesanan dibatalkan',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Pesanan <b style="color:${INK};">${input.productName}</b> (${ref}) telah dibatalkan sebelum pembayaran, atas permintaan Anda.</p>
+    <p style="color:${MUTED};font-size:14px;margin:4px 0 0;">Tidak ada dana yang tertagih. Silakan buat pesanan baru kapan pun Anda siap.</p>
+    ${actionButton(`${config.appUrl.replace(/\/$/, '')}/store`, 'Buat pesanan baru')}`,
+    'Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: `[LeonXLab] Pesanan dibatalkan — ${input.productName}`,
+    html,
+    text: `Pesanan ${ref} dibatalkan sebelum pembayaran.`,
+  });
+}
+
+/** Daily sales summary for the owner. */
+export async function sendDailyDigestEmail(input: { to: string; date: string; stats: { label: string; value: string }[] }) {
+  const rows = input.stats.map((stat) => `
+    <tr>
+      <td style="padding:8px 0;color:${MUTED};border-bottom:1px solid #f0f0f0;">${stat.label}</td>
+      <td style="padding:8px 0;text-align:right;color:${INK};border-bottom:1px solid #f0f0f0;">${stat.value}</td>
+    </tr>`).join('');
+  const html = shell(
+    'Ringkasan harian LeonXLab',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Laporan penjualan untuk ${formatDate(input.date)}:</p>
+    <table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;">${rows}</table>
+    ${actionButton(`${config.appUrl.replace(/\/$/, '')}/admin`, 'Buka dashboard admin')}`,
+    'Laporan ini dikirim otomatis setiap hari. Butuh bantuan? support@leonxlab.app — www.leonxlab.app',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: `[LeonXLab] Ringkasan harian — ${input.date}`,
+    html,
+    text: `Ringkasan harian LeonXLab untuk ${input.date}.`,
+  });
+}
+
+/** Owner alert: the WhatsApp gateway (primary OTP channel) is unreachable. */
+export async function sendWaGatewayAlertEmail(input: { to: string; reason: string }) {
+  const html = shell(
+    'WhatsApp gateway tidak tersedia',
+    `
+    <p style="color:${MUTED};font-size:14px;margin:4px 0;">Pengiriman OTP WhatsApp gagal:</p>
+    <p style="color:${INK};font-size:13px;background:#f7f9fc;border-radius:6px;padding:12px;word-break:break-word;">${String(input.reason).slice(0, 300)}</p>
+    <p style="color:${MUTED};font-size:14px;margin:12px 0 0;">Sementara itu OTP otomatis difallback ke email. Periksa gateway di <span style="color:${BRAND};">${config.waGatewayUrl}</span>.</p>
+    ${actionButton(`${config.appUrl.replace(/\/$/, '')}/whatsapp-setup`, 'Buka WhatsApp setup')}`,
+    'Alert ini dikirim maksimal sekali per 6 jam selama gateway bermasalah.',
+  );
+  return send({
+    from: 'Notification LeonXLab <notification@id.leonxlab.com>',
+    to: input.to,
+    subject: '[LeonXLab] ALERT: WhatsApp gateway down',
+    html,
+    text: `WhatsApp gateway down: ${input.reason}`,
   });
 }

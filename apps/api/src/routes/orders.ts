@@ -32,6 +32,14 @@ orderRoutes.post('/checkout', checkoutLimiter, asyncRoute(async (req, res) => {
   return res.status(201).json(result);
 }));
 
+/** Customer cancels an unpaid order from the order page. */
+orderRoutes.post('/:id/cancel', asyncRoute(async (req, res) => {
+  if (!UUID.test(String(req.params.id))) return res.status(404).json({ ok: false, error: 'Order not found' });
+  const result = await orderService.cancelByCustomer(String(req.params.id));
+  if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error });
+  return res.json({ ok: true, message: 'Pesanan dibatalkan' });
+}));
+
 orderRoutes.get('/mine', requireUser, asyncRoute(async (req, res) => {
   const phone = String((req as any).user?.phone || '').replace(/\D/g, '');
   if (!phone) return res.json([]);

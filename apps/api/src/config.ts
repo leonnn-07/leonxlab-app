@@ -13,6 +13,8 @@ export const config = {
   /** Shared service credential used only for server-to-server WhatsApp calls. */
   internalApiSecret: process.env.INTERNAL_API_SECRET || process.env.WA_GATEWAY_TOKEN || '',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@leonxlab.app',
+  /** Recipient for owner-facing emails (daily digest, gateway alerts). */
+  ownerEmail: process.env.OWNER_EMAIL || process.env.ADMIN_EMAIL || 'admin@leonxlab.app',
   adminPasswordHash: process.env.ADMIN_PASSWORD_HASH || '$2a$10$Lx0boW6HJxA4z4JTM2nJ5e0jSdK8m9Q3V1yofR1yTd1O77FJMCa7e',
   whatsappProvider: process.env.WHATSAPP_PROVIDER || '',
   whatsappApiKey: process.env.WHATSAPP_API_KEY || '',

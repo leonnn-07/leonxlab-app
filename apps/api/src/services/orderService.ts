@@ -5,7 +5,7 @@ import { licenseService } from './licenseService.js';
 import { createPakasirTransaction, getPakasirStatus, isPakasirConfigured, PAKASIR_LIMITS, paymentLinkFor } from './pakasirService.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
 import { notifyLicenseIssued } from './notifyService.js';
-import { sendInvoiceEmail, sendPaymentReceiptEmail } from './emailService.js';
+import { sendInvoiceEmail, sendPaymentReceiptEmail, sendOrderCancelledEmail } from './emailService.js';
 import { isPlaceholderEmail } from './authService.js';
 import { lxpayService } from './lxpayService.js';
 import { lmService } from './lmService.js';
@@ -268,6 +268,21 @@ export const orderService = {
     if (order.status !== 'WAITING_PAYMENT') return { ok: false as const, status: 409, error: 'Order tidak sedang menunggu pembayaran' };
     if (order.paymentProvider !== 'gopay') await createGopayPayment(db, order);
     return { ok: true as const, payment: await this.currentPayment(orderId) };
+  },
+
+  /** Customer-initiated cancellation of an unpaid order (the unguessable id acts as the token). */
+  async cancelByCustomer(orderId: string) {
+    const db = getDb();
+    const order = await db.get(
+      `SELECT o.id, o.status, o.email, p.name AS productName FROM orders o LEFT JOIN products p ON p.id = o.productId WHERE o.id = ?`, [orderId]);
+    if (!order) return { ok: false as const, status: 404, error: 'Order tidak ditemukan' };
+    if (order.status !== 'WAITING_PAYMENT') return { ok: false as const, status: 409, error: 'Hanya pesanan yang menunggu pembayaran bisa dibatalkan' };
+    await db.run("UPDATE orders SET status = 'CANCELLED', updatedAt = ? WHERE id = ?", [new Date().toISOString(), orderId]);
+    await db.run("UPDATE payments SET status = 'CANCELLED', updatedAt = ? WHERE orderId = ? AND status = 'PENDING'", [new Date().toISOString(), orderId]);
+    if (order.email && !isPlaceholderEmail(order.email)) {
+      void sendOrderCancelledEmail({ to: order.email, orderId, productName: order.productName || 'pesanan Anda' }).catch(() => { });
+    }
+    return { ok: true as const };
   },
 
   /** Public, sanitized order view (the unguessable order id acts as the access token). */

@@ -26,6 +26,7 @@ import { getStatus } from './services/statusService.js';
 import { requestWaGateway } from './services/waGatewayClient.js';
 import { proxyOtpRequest } from './services/otpGatewayProxy.js';
 import { startPaymentPolling } from './services/paymentPollingService.js';
+import { startEmailScheduler } from './services/emailSchedulerService.js';
 import { runKeepAlive, startKeepAlive } from './services/keepAliveService.js';
 import { localPublicDir } from './services/storageService.js';
 
@@ -199,6 +200,7 @@ async function main() {
   }
   startPaymentPolling();
   startKeepAlive();
+  startEmailScheduler();
   void getStatus();
   const server = createApp().listen(config.port, () => {
     console.log(`LeonXLab API running on http://localhost:${config.port} (${getDb().dialect})`);

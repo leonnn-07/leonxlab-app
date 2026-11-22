@@ -78,6 +78,7 @@ export function OrderDetailPage() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [proofFile, setProofFile] = useState<File | null>(null);
 
   const load = useCallback(async () => {
@@ -276,6 +277,21 @@ export function OrderDetailPage() {
 
         {order.status === 'PAYMENT_SUBMITTED' && <section className="card mt-4 p-6">Bukti pembayaran sudah diterima dan sedang diverifikasi admin.</section>}
         {order.status === 'EXPIRED' && <section className="card mt-4 p-6">Waktu pembayaran habis. <a href={`/products/${slug}`} className="link">Buat pesanan baru</a>.</section>}
+        {order.status === 'CANCELLED' && <section className="card mt-4 p-6">Pesanan telah dibatalkan. <a href={`/products/${slug}`} className="link">Buat pesanan baru</a>.</section>}
+        {order.status === 'WAITING_PAYMENT' && (
+          <div className="mt-4 text-center">
+            <button type="button" className="btn-ghost text-[13px]" disabled={cancelling}
+              onClick={() => {
+                if (!window.confirm('Batalkan pesanan ini? Tindakan tidak bisa diurungkan.')) return;
+                setCancelling(true);
+                fetch(`/api/orders/${id}/cancel`, { method: 'POST' })
+                  .then((r) => r.json())
+                  .then((result) => { setNotice(result.ok ? 'Pesanan dibatalkan.' : result.error || 'Gagal membatalkan'); void load(); })
+                  .catch(() => setNotice('Gagal membatalkan'))
+                  .finally(() => setCancelling(false));
+              }}>{cancelling ? 'Membatalkan…' : 'Batalkan pesanan'}</button>
+          </div>
+        )}
         {notice && <p className="mt-4 rounded bg-[#ebebeb] px-4 py-3 text-[13px]">{notice}</p>}
         <p className="mt-6 text-center text-xs text-[color:var(--ink-3)]">Simpan tautan halaman ini untuk melihat status dan kode kapan saja. Dibuat {new Date(order.createdAt).toLocaleString('id-ID')}.</p>
       </div>

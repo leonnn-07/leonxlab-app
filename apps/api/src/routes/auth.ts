@@ -83,7 +83,11 @@ authRoutes.post('/login', loginLimiter, async (req, res) => {
     return res.status(400).json({ ok: false, message: 'Nomor WhatsApp atau email + OTP diperlukan' });
   }
 
-  const result = await authService.login(parsed.data);
+  const forwarded = req.headers['x-forwarded-for'];
+  const result = await authService.login(parsed.data, {
+    ip: (Array.isArray(forwarded) ? forwarded[0] : forwarded)?.split(',')[0]?.trim() || req.ip,
+    userAgent: req.headers['user-agent'],
+  });
   if (!result.ok) {
     return res.status(401).json(result);
   }
@@ -105,6 +109,28 @@ authRoutes.post('/logout', (_req, res) => {
   });
   return res.json({ ok: true, message: 'Logged out' });
 });
+
+/** Confirms the emailed verification link (?verify=<token> lands on /account). */
+authRoutes.post('/verify-email', async (req, res) => {
+  const token = String(req.body?.token || '');
+  if (!token) return res.status(400).json({ ok: false, message: 'Tautan verifikasi tidak valid' });
+  const result = await authService.verifyEmail(token);
+  if (!result.ok) return res.status(400).json(result);
+  return res.json({ ok: true, message: 'Email berhasil diverifikasi' });
+});
+
+/** Re-sends the verification link for the logged-in user's current email. */
+authRoutes.post('/resend-verification', asyncRoute(async (req, res) => {
+  const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  if (!token) return res.status(401).json({ ok: false, message: 'Not authenticated' });
+  const decoded = jwt.verify(token, config.jwtSecret) as { sub?: string };
+  const db = getDb();
+  const user = await db.get('SELECT email FROM users WHERE id = ?', [decoded.sub]);
+  if (!user) return res.status(404).json({ ok: false, message: 'User not found' });
+  const result = await authService.requestEmailVerification(String(decoded.sub), user.email);
+  if (!result.ok) return res.status(400).json(result);
+  return res.json({ ok: true, message: 'Tautan verifikasi dikirim ke email Anda' });
+}));
 
 authRoutes.get('/me', asyncRoute(async (req, res) => {
   const token = req.cookies?.leonxlab_token || req.headers.authorization?.replace(/^Bearer\s+/i, '');
@@ -142,13 +168,19 @@ authRoutes.patch('/me', asyncRoute(async (req, res) => {
     // Phone is the login identity (OTP); it is not editable from the profile form.
     // Email is validated first so a rejected email does not half-apply the profile update.
     if (parsed.data.email !== undefined) {
+      const current = await db.get('SELECT email FROM users WHERE id = ?', [decoded.sub]);
       const result = await authService.updateEmail(String(decoded.sub), parsed.data.email);
       if (!result.ok) return res.status(400).json({ ok: false, message: result.message });
+      // A changed address is unverified until the owner clicks the emailed link.
+      if (current?.email !== result.email) {
+        await db.run('UPDATE users SET emailVerifiedAt = NULL WHERE id = ?', [decoded.sub]);
+        void authService.requestEmailVerification(String(decoded.sub), result.email).catch(() => { });
+      }
     }
     if (parsed.data.name) {
       await db.run('UPDATE users SET name = ? WHERE id = ?', [parsed.data.name, decoded.sub]);
     }
-    const user = await db.get('SELECT id, name, email, phone, role FROM users WHERE id = ?', [decoded.sub]);
+    const user = await db.get('SELECT id, name, email, phone, role, emailVerifiedAt FROM users WHERE id = ?', [decoded.sub]);
     return res.json({ ok: true, user });
   } catch (error) {
     // A concurrent update hitting the users.email UNIQUE constraint is a client-visible

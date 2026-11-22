@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { EmailGateWatcher } from './EmailGate';
 import { Link, useLocation } from 'react-router-dom';
 import { PromoVideoAd } from './PromoVideoAd';
 
@@ -131,14 +132,14 @@ export function AppIcon({ product, size = 64, className = '' }: { product: Pick<
 }
 
 function useSession() {
-  const [phone, setPhone] = useState<string | null>(null);
+  const [user, setUser] = useState<{ phone: string; email?: string; name?: string; emailVerifiedAt?: string | null } | null>(null);
   useEffect(() => {
     fetch('/api/auth/me', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
-      .then((data) => setPhone(data?.user?.phone || null))
-      .catch(() => setPhone(null));
+      .then((data) => setUser(data?.user ? { phone: data.user.phone || '', email: data.user.email, name: data.user.name, emailVerifiedAt: data.user.emailVerifiedAt } : null))
+      .catch(() => setUser(null));
   }, []);
-  return phone;
+  return user;
 }
 
 const NAV = [
@@ -171,8 +172,11 @@ function DocsMenu({ active }: { active: boolean }) {
   return (
     <div ref={ref} className="relative">
       <button type="button" onClick={() => setOpen(!open)} aria-expanded={open}
-        className={`rounded px-3 py-1.5 text-sm transition-colors hover:bg-black/[0.04] ${active ? 'font-semibold' : ''}`}>
-        Dokumentasi <span className="ml-0.5 text-[10px] text-[color:var(--ink-3)]">▾</span>
+        className={`inline-flex items-center gap-1 rounded px-3 py-1.5 text-sm transition-colors hover:bg-black/[0.04] ${active ? 'font-semibold' : ''}`}>
+        <span>Dokumentasi</span>
+        <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className={`shrink-0 text-[color:var(--ink-3)] transition-transform ${open ? 'rotate-180' : ''}`}>
+          <path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
       {open && (
         <div className="absolute left-0 top-full z-50 mt-1 w-64 rounded-lg border border-[color:var(--line)] bg-white p-1 shadow-[0_8px_16px_rgba(0,0,0,0.14)]">
@@ -325,6 +329,7 @@ export function SiteLayout({ children }: { children: ReactNode }) {
       <SiteHeader />
       <main className="flex-1">{children}</main>
       <SiteFooter />
+      <EmailGateWatcher />
       {window.location.pathname === '/' && <PromoVideoAd />}
     </div>
   );
