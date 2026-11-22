@@ -193,7 +193,8 @@ function DocsMenu({ active }: { active: boolean }) {
 }
 
 export function SiteHeader() {
-  const phone = useSession();
+  const session = useSession();
+  const phone = session?.phone || '';
   const [open, setOpen] = useState(false);
   const path = useLocation().pathname;
   const [query, setQuery] = useState(() => new URLSearchParams(window.location.search).get('q') || '');
@@ -228,6 +229,7 @@ export function SiteHeader() {
         <div className="ml-auto hidden shrink-0 items-center gap-1 md:flex">
           <a href="/orders" className="btn-ghost">Pesanan</a>
           <a href="/account" className="btn-outline">{phone ? `0${phone.replace(/\D/g, '').replace(/^62/, '')}` : 'Masuk'}</a>
+
         </div>
         <button className="ml-auto rounded px-3 py-1.5 text-sm hover:bg-black/[0.04] md:hidden" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? 'Tutup' : 'Menu'}</button>
       </div>
