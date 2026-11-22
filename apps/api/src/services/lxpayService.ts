@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { getDb, type Db } from '@database/connection';
 import { config } from '../config.js';
 import { makeDynamicQris, qrDataUrl } from './qrService.js';
+import { gatewayCreate, isGatewayProvider } from './lxpayGateway.js';
 
 /**
  * LxPay — LeonXLab's own payment gateway.
@@ -116,6 +117,10 @@ export function merchantView(row: any, withSecrets = false) {
 }
 
 export function transactionView(row: any, opts: { withQrisPayload?: boolean; withQrisImage?: boolean } = {}) {
+    // Hosted-checkout providers return a payment URL instead of (or next to) a QRIS payload;
+    // surface it from the metadata so API consumers can redirect the customer.
+    let paymentUrl: string | null = null;
+    try { paymentUrl = JSON.parse(row.metadata || '{}')?.paymentUrl || null; } catch { paymentUrl = null; }
     if (!row) return null;
     const view: Record<string, unknown> = {
         reference: row.reference,
@@ -128,6 +133,7 @@ export function transactionView(row: any, opts: { withQrisPayload?: boolean; wit
         netAmount: num(row.netAmount),
         payerPaid: row.payerPaid === null || row.payerPaid === undefined ? null : num(row.payerPaid),
         channel: row.channel || 'qris',
+        paymentUrl,
         metadata: row.metadata ? safeJson(row.metadata) : null,
         expiresAt: row.expiresAt || null,
         createdAt: row.createdAt,
@@ -182,6 +188,11 @@ async function reserveUniqueCode(db: Db, merchantId: string, width: number) {
 }
 
 export const lxpayService = {
+    /** Settles a transaction from a verified direct-gateway webhook (see lxpayGateway.ts). */
+    async settleGatewayPaid(reference: string, paid: { amount: number; providerRef?: string | null; channel?: string }, actor: string) {
+        return settleGatewayPayment(getDb(), reference, paid, actor);
+    },
+
     /** The LxPay store itself: one reserved merchant holding the platform's own QRIS and float. */
     async ensurePlatformMerchant(db: Db = getDb()): Promise<any> {
         const existing = await db.get('SELECT * FROM lxpay_merchants WHERE isPlatform = 1 AND isLxpayStore = 1 LIMIT 1')
@@ -334,22 +345,51 @@ export const lxpayService = {
         const now = new Date().toISOString();
         const expiresAt = new Date(Date.now() + Math.max(5, num(input.expiresInMinutes, 60)) * 60_000).toISOString();
 
-        let qrisPayload: string;
-        try {
-            qrisPayload = makeDynamicQris(amountWithCode, merchant.qrisPayload || config.qrisString);
-        } catch (error) {
-            throw new LxpayError(`QRIS belum tersedia: ${error instanceof Error ? error.message : 'payload tidak valid'}`, 503, 'qris_unavailable');
+        let qrisPayload: string | null = null;
+        let paymentUrl: string | null = null;
+        let providerRef: string | null = null;
+        let channel: string | null = null;
+        // Direct gateway first (DOKU/Duitku/iPaymu/…): the provider hosts the payment page or
+        // returns its own QRIS. Falls back to the internal dynamic QRIS when the provider is
+        // unavailable or the merchant has no direct-capable provider configured.
+        const provider = merchant.provider || 'qrisstatik';
+        if (isGatewayProvider(provider)) {
+            try {
+                const payment = await gatewayCreate(provider, {
+                    reference,
+                    amount: amountWithCode,
+                    productName: String(input.metadata?.productName || input.metadata?.orderId || `LxPay ${reference}`),
+                    customerName: input.metadata?.customerName === undefined ? undefined : String(input.metadata.customerName),
+                    customerEmail: input.metadata?.customerEmail === undefined ? undefined : String(input.metadata.customerEmail),
+                    returnUrl: input.metadata?.returnUrl === undefined ? undefined : String(input.metadata.returnUrl),
+                    expiresInMinutes: Math.max(5, num(input.expiresInMinutes, 60)),
+                });
+                qrisPayload = payment.qrisPayload;
+                paymentUrl = payment.paymentUrl;
+                providerRef = payment.providerRef;
+                channel = payment.channel;
+            } catch (error) {
+                console.error(`[lxpay] gateway ${provider} unavailable, falling back to internal QRIS:`, error instanceof Error ? error.message : error);
+            }
         }
-        const metadata = { ...(input.metadata || {}), feeBearer };
+        if (!qrisPayload && !paymentUrl) {
+            try {
+                qrisPayload = makeDynamicQris(amountWithCode, merchant.qrisPayload || config.qrisString);
+                channel = channel || 'qris_internal';
+            } catch (error) {
+                throw new LxpayError(`QRIS belum tersedia: ${error instanceof Error ? error.message : 'payload tidak valid'}`, 503, 'qris_unavailable');
+            }
+        }
+        const metadata = { ...(input.metadata || {}), feeBearer, ...(paymentUrl ? { paymentUrl } : {}) };
         await db.run(
             `INSERT INTO lxpay_transactions (id, merchantId, reference, amount, uniqueCode, amountWithCode, qrisPayload, status, feeAmount,
              netAmount, payerPaid, providerRef, channel, metadata, createdAt, updatedAt, expiresAt)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, NULL, 'qris', ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
             [randomUUID(), merchant.merchantId, reference, amount, uniqueCode, amountWithCode, qrisPayload, feeAmount,
-                credit, JSON.stringify(metadata), now, now, expiresAt],
+                credit, providerRef, channel || 'qris', JSON.stringify(metadata), now, now, expiresAt],
         );
         const tx = await db.get('SELECT * FROM lxpay_transactions WHERE merchantId = ? AND reference = ?', [merchant.merchantId, reference]);
-        return { transaction: tx, idempotent: false, credit };
+        return { transaction: tx, idempotent: false, credit, paymentUrl };
     },
 
     async transactionForMerchant(merchant: any, reference: string) {
@@ -392,6 +432,25 @@ function parseAmount(line: string) {
     return Number(matches[1].replace(/[.,]/g, ''));
 }
 
+/**
+ * Marks a transaction PAID from a verified gateway webhook (direct provider integrations).
+ * Idempotent: only a PENDING transaction settles; the caller learns whether it was first.
+ */
+async function settleGatewayPayment(db: Db, reference: string, paid: { amount: number; providerRef?: string | null; channel?: string }, actor: string) {
+    const tx0 = await db.get('SELECT * FROM lxpay_transactions WHERE reference = ?', [reference]);
+    if (!tx0) return { ok: false as const, status: 404, error: 'Transaction not found' };
+    const merchant = await db.get('SELECT * FROM lxpay_merchants WHERE merchantId = ?', [tx0.merchantId]);
+    if (!merchant) return { ok: false as const, status: 404, error: 'Merchant not found' };
+    const mutation = { amount: Number(paid.amount) || Number(tx0.amountWithCode), dir: 1, atFrom: 0 };
+    const result = await settleMutation(db, merchant, mutation, actor);
+    if (!result) return { ok: false as const, status: 409, error: 'Already settled or amount not matching' };
+    if (paid.providerRef || paid.channel) {
+        await db.run('UPDATE lxpay_transactions SET providerRef = COALESCE(?, providerRef), channel = COALESCE(?, channel) WHERE id = ?',
+            [paid.providerRef || null, paid.channel || null, result.id]);
+    }
+    return { ok: true as const, reference, alreadyPaid: false };
+}
+
 async function settleMutation(db: Db, merchant: any, mutation: { amount: number; dir: number; atFrom: number }, actor: string) {
     const earliest = new Date(mutation.atFrom - SETTLE_BACK_WINDOW_MS).toISOString();
     const candidates = await db.all(
@@ -432,6 +491,7 @@ async function settleMutation(db: Db, merchant: any, mutation: { amount: number;
             console.error('[lxpay] order settlement failed:', error instanceof Error ? error.message : error);
         }
     }
+    return { id: target.id, reference: target.reference };
     void notifyMerchantWebhook(merchant, { event: 'transaction.paid', reference: target.reference, amount: Number(target.amount), amountWithCode: Number(target.amountWithCode), payerPaid: mutation.amount, paidAt: now });
     void import('./notifyService.js').then(({ notifyLxpayPaid }) =>
         notifyLxpayPaid({

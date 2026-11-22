@@ -121,7 +121,12 @@ export function createApp() {
     origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)),
     credentials: true,
   }));
-  app.use(express.json({ limit: '8mb' }));
+  // Keep the raw body alongside the parsed one: gateway webhooks (LxPay direct providers)
+  // verify HMAC signatures over the exact bytes the gateway sent.
+  app.use(express.json({
+    limit: '8mb',
+    verify: (req: any, _res, buf) => { req.rawBody = buf; },
+  }));
   app.use(cookieParser());
   app.use(rateLimit({ windowMs: 60 * 1000, max: 300, standardHeaders: true, legacyHeaders: false }));
 

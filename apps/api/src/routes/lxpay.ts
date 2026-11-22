@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import { getDb } from '@database/connection';
 import { asyncRoute, requireAdmin, requireUser, isInternalRequest } from '../middleware/auth.js';
 import { LxpayError, LXPAY_LIMITS, LXPAY_PROVIDERS, providerConfigured, lxpayService, withdrawApi, merchantView, transactionView } from '../services/lxpayService.js';
+import { gatewayVerify, isGatewayProvider } from '../services/lxpayGateway.js';
 import { config } from '../config.js';
 
 /**
@@ -11,6 +12,7 @@ import { config } from '../config.js';
  *  - /api/lxpay/v1/…      merchant API (Bearer xpk_live_…, fully public, self-service)
  *  - /api/lxpay/portal/…  merchant dashboard for the logged-in site user
  *  - /api/lxpay/admin/…   owner console: providers, merchants, statement settlement, withdrawals
+ *  - /api/lxpay/webhooks/…  direct-gateway callbacks (DOKU, Duitku, iPaymu, Faspay, Fasypay)
  */
 export const lxpayRoutes = Router();
 
@@ -45,6 +47,42 @@ function apiRoute(handler: (req: any, res: any) => Promise<any>) {
         return handler(req, res);
     });
 }
+
+// ── Direct-gateway webhooks ──────────────────────────────────────────────────
+// Signature verification needs the exact bytes the gateway sent; express.json's verify
+// callback stashes them on req.rawBody (index.ts). urlencoded callbacks (Faspay) fall
+// back to parsing req.body.
+lxpayRoutes.post('/webhooks/:provider', asyncRoute(async (req: any, res) => {
+    const provider = String(req.params.provider || '');
+    if (!isGatewayProvider(provider)) return res.status(404).json({ ok: false, error: 'unknown_provider' });
+    const rawBody = req.rawBody?.toString('utf8')
+        || (typeof req.body === 'string' ? req.body
+            : req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body) ? JSON.stringify(req.body) : String(req.body || ''));
+    const headers: Record<string, string> = {};
+    for (const [key, value] of Object.entries(req.headers)) {
+        if (typeof value === 'string') headers[key.toLowerCase()] = value;
+        else if (Array.isArray(value) && value[0]) headers[key.toLowerCase()] = value[0];
+    }
+    const verdict = gatewayVerify(provider, headers, rawBody);
+    if (!verdict.reference) {
+        console.error(`[lxpay-webhook:${provider}] unverifiable callback rejected`);
+        return res.status(400).json({ ok: false, error: 'invalid_signature' });
+    }
+    if (verdict.paid) {
+        const result = await lxpayService.settleGatewayPaid(verdict.reference, {
+            amount: verdict.amount || 0,
+            providerRef: verdict.providerRef,
+            channel: verdict.channel,
+        }, `gateway:${provider}`);
+        if (!result.ok) {
+            // 409 (already settled) still acknowledges the webhook so the gateway stops retrying.
+            return res.status(result.status === 404 ? 404 : 200).json({ ok: result.ok, alreadySettled: result.status === 409 });
+        }
+    }
+    // Duitku expects a plain {"StatusMessage":"SUCCESS"}; the rest tolerate JSON.
+    if (provider === 'duitku') return res.json({ StatusMessage: 'SUCCESS' });
+    return res.json({ ok: true });
+}));
 
 // ── Merchant API v1 ──────────────────────────────────────────────────────────
 const v1 = Router();
